@@ -1036,6 +1036,8 @@ spawn() {
     printf 'spawn: launching %s on %s failed: %s\n' "$title" "$p:$m" "${err:-no thread id in the output}" >&2
     [ -n "$council" ] || die "spawn: could not create the thread"
     failed="$failed $cmodel"
+    # The Reviewer never moves to a later entry, so a failed chair launch ends the spawn rather than picking again.
+    [ "$council" != council-chair ] || die "spawn: could not launch the Reviewer on $cmodel; no other entry chairs: retry the spawn once that launch can succeed, or wait for its reset"
     if [ -n "$tok" ]; then council_seat "$tok" failed; tok=; fi
     [ -z "$explicit" ] || die "spawn: could not create the council seat on $cmodel${cdir:+ (logged as failed in $cdir/council.log)}"
   done
