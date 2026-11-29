@@ -29,18 +29,19 @@ mkdir -p "$t/bin"
 cat > "$t/bin/bb" <<'FAKE'
 #!/bin/sh
 pop() { tail -n +2 "$1" > "$1.t"; mv "$1.t" "$1"; }
+fake_providers() { if [ -f "$FAKE_STATE/providers" ]; then cat "$FAKE_STATE/providers"; else echo "${FAKE_PROVIDERS-claude-code codex acp-opencode}"; fi; }
 case "$1 $2" in
   "project show")
     if [ "$3" = proj_personal ]; then k=personal; else k=standard; fi
     printf '{\n  "id": "%s",\n  "kind": "%s",\n  "name": "x"\n}\n' "$3" "$k" ;;
   "provider list")
     if [ "$3" = --json ]; then
-      printf '[\n'; for p in ${FAKE_PROVIDERS-claude-code codex acp-opencode}; do
+      printf '[\n'; for p in $(fake_providers); do
         case " ${FAKE_NOAUTO-} " in *" $p "*) ms="accept-edits full" ;; *) ms="accept-edits auto full" ;; esac
         printf '  {\n    "id": "%s",\n    "capabilities": {\n      "permissionModes": [\n' "$p"; for m in $ms; do printf '        "%s",\n' "$m"; done
         printf '      ],\n    },\n    "reasoningLevels": [\n      {\n        "id": "low",\n      },\n    ],\n  },\n'
       done; printf ']\n'
-    else printf 'ID    Name\n----  ----\n'; for p in ${FAKE_PROVIDERS-claude-code codex acp-opencode}; do printf '%s  x\n------  ----\n' "$p"; done; fi ;;
+    else printf 'ID    Name\n----  ----\n'; for p in $(fake_providers); do printf '%s  x\n------  ----\n' "$p"; done; fi ;;
   "provider models")
     case $3 in
       claude-code) ms="claude-opus-5-5 claude-sonnet-5-5 claude-haiku-5-5 claude-fable-5-2" ;;
@@ -51,7 +52,10 @@ case "$1 $2" in
   "thread spawn")
     id=${FAKE_ID:-thr_new1} ti= pv= pm=; shift 2
     while [ $# -gt 0 ]; do case $1 in --title) ti=$2; shift ;; --provider) pv=$2; shift ;; --permission-mode) pm=$2; shift ;; esac; shift; done
-    case " ${FAKE_SPAWN_FAIL-} " in *" $pv "*) echo "HTTP 500: launch failed on $pv" >&2; exit 1 ;; esac
+    mkdir -p "$FAKE_STATE"; echo "$pv" >> "$FAKE_STATE/launched"
+    case " ${FAKE_SPAWN_FAIL-} " in *" $pv "*)
+      [ -z "${FAKE_DROP_AFTER_FAIL-}" ] || fake_providers | tr ' ' '\n' | grep -vx "$pv" | tr '\n' ' ' > "$FAKE_STATE/providers"
+      echo "HTTP 500: launch failed on $pv" >&2; exit 1 ;; esac
     case " ${FAKE_NOAUTO-} " in *" $pv "*) [ "$pm" != auto ] || { echo "HTTP 400: permission mode auto is not supported by $pv" >&2; exit 1; } ;; esac
     mkdir -p "$FAKE_STATE/titles"; printf '%s\n' "$ti" > "$FAKE_STATE/titles/$id"
     [ -z "$FAKE_SPAWN_SLEEP" ] || sleep "$FAKE_SPAWN_SLEEP"
@@ -202,7 +206,10 @@ r=$(RF=$t/roster3 ch --slice c5 --author claude-code:claude-opus-5-5); has "$r" 
 r=$(RF=$t/roster ch --slice c6 --author claude-code:opus); has "$r" "--provider codex"; ok $? "C1 author alias matches the full id"
 (RF=$t/roster ch --slice c7 --author codex:gpt-6.2-sol --provider claude-code --model claude-fable-5-2 --limited codex) >/dev/null; [ $? != 0 ] && has "$(cat "$t/err")" "wait for its reset"; ok $? "C1 an explicit later entry cannot stand in for a limited first entry"
 (FAKE_PROVIDERS="claude-code" RF=$t/roster3 ch --slice c7f --author claude-code:claude-opus-5-5) >/dev/null; [ $? != 0 ] && has "$(cat "$t/err")" "no council entry can run here"; ok $? "C1 no entry can run here: exit 1, fix the roster"
-mkdir -p "$t/lf/st"; (BB_THREAD_STORAGE=$t/lf/st WORKFLOW_DRY_RUN= FAKE_SPAWN_FAIL=codex FAKE_ROSTER=$t/roster $H spawn --role reviewer --author claude-code:claude-opus-5-5 --effort medium --brief "$t/b.md" --slice c7l >"$t/out" 2>"$t/err"); [ $? != 0 ] && has "$(cat "$t/err")" "launch failed" && hasnt "$(cat "$t/err")" "acp-opencode"; [ "$(grep -c "launching" "$t/err")" = 1 ]; ok $? "C1 the first entry's launch fails: exit 1 after that one launch, no later entry is launched"
+mkdir -p "$t/lf/st"; rm -f "$FAKE_STATE/launched" "$FAKE_STATE/providers"
+(BB_THREAD_STORAGE=$t/lf/st WORKFLOW_DRY_RUN= FAKE_SPAWN_FAIL=claude-code FAKE_DROP_AFTER_FAIL=1 FAKE_ROSTER=$t/ra $H spawn --role reviewer --author claude-code:claude-opus-5-5 --effort medium --brief "$t/b.md" --slice c7l >"$t/out" 2>"$t/err"); rc=$?
+[ "$rc" != 0 ] && has "$(cat "$t/err")" "could not launch the Reviewer" && [ "$(cat "$FAKE_STATE/launched")" = claude-code ]; ok $? "C1 the first entry's launch fails and its provider then drops out: exit 1, only that one launch, codex never launched"
+rm -f "$FAKE_STATE/launched" "$FAKE_STATE/providers"
 r=$(ch --slice c8 --author codex:gpt-6.2-sol); has "$r" "--provider claude-code --model claude-opus-5-5"; ok $? "C1 no roster: default council is the other vendor's deep model, then this vendor's"
 r=$(ch --slice c9 --author claude-code:claude-opus-5-5); has "$r" "--provider claude-code --model claude-opus-5-5" && has "$(cat "$t/err")" "the author's model"; ok $? "C1 no roster, Claude-authored: Claude's work model still chairs, marked as the author's"
 # A: the first council entry chairs even when it is the author's model; members still skip the author
