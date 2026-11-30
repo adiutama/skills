@@ -2,7 +2,7 @@
 name: workflow
 description: "Use at the start of every task, before the first tool call, even when it looks small or is a follow-up, and whenever you do hands-on work with or without a `Role:` brief. Classifies the work, picks the model and effort, decides whether to delegate, and gives each role its method; loading it costs less than it saves."
 metadata:
-  version: "2.3.0"
+  version: "3.0.0"
   related: "throwaway-services, evidence, pr-review"
 ---
 
@@ -21,9 +21,9 @@ detect runtime, once                         → Runtime
 loop:
     classify the reply, pick the model       → Classify and route   (restate only if it changed)
     delegate, or do it yourself              → Delegate or do it yourself
-    verify: a council of 2+ other models reviews
-            (other families first); fix rounds
-            until Verify says stop           → Verify
+    verify: a Reviewer and its council review
+            (other families first; alone if trivial);
+            fix rounds until Verify says stop → Verify
     one-way door → ask; anything else → decide and log
     report                                   → Report
     wait for the reply; accepted, dropped or moved → end
@@ -77,9 +77,11 @@ A thread that delegates is a coordinator, and the threads it spawns are its work
 
 Nothing reaches the user until someone other than its author has checked it. Verification grows with the stakes, not the model: reproduce the problem, add a regression test, then send the work to a **Reviewer**. Where the runtime has no workers (`terms` prints worker as none), no one else can check it: once the work is done, review it yourself in a separate pass, following the Method and Findings format of [roles/council-member.md](references/roles/council-member.md) (its rule against reviewing your own work gives way here, since no one else can), write the verdict to `<storage>/verdict.md` marked `council: 0 of <size>`, and tell the user it was a self-check.
 
-A Reviewer reviews with a council: at least two seats, and three for hard work. Different model families catch different things, so the council prefers them; when only one family is available, different models of it still count. The Reviewer runs on the first council model in the roster, even when it is the author's; a member gets the author's model only when no other model is left, and after that a second seat of a model already on the council; the verdict marks each such seat. A seat on the author's model cannot refute a finding alone. Everyone reviews alone first, so no one anchors on another, then they compare findings. A finding blocks when one member shows it and no one refutes it. The Reviewer sends back one verdict with each member's score, never the debate, and a verdict marked `council: <n> of <size>` goes to the user as is. A hard decision can go to a Reviewer too, not just a diff: send the question, your candidate answer, and the key excerpts.
+A Reviewer reviews with a council: at least two seats, and three for hard work, but never more than two when only one model family can sit. Different model families catch different things, so the council prefers them; when only one family is available, different models of it still count. The Reviewer always runs on the first council model in the roster, even when it is the author's, and no other model ever stands in for it: when that model is at its limit, the review waits for its reset. A member gets the author's model only when no other model is left, and after that a second seat of a model already on the council; the verdict marks each such seat. A seat on the author's model cannot refute a finding alone. Everyone reviews alone first, so no one anchors on another, then they compare findings. A finding blocks when one member shows it and no one refutes it. The Reviewer sends back one verdict with each member's score, never the debate, and a verdict marked `council: <n> of <size>` goes to the user as is. A hard decision can go to a Reviewer too, not just a diff: send the question, your candidate answer, and the key excerpts.
 
-Every verdict rates the work by the average of its six [area scores](references/roles/reviewer.md#rating), at most 6 while a blocking or critical finding is open, and names the findings between that rating and the review target; those go back to the author, the rest to the user. By default the target is an Approve with no blocking findings and the cap is five fix rounds; a target or cap the user sets replaces the default. Rounds stop when the target is met, the rating stops rising, or the cap is reached; short of the target, decide, or ask the user if the call is theirs.
+A trivial change gets the Reviewer alone, with no council. It is trivial only when nothing anyone relies on can change, and it is one of three kinds: prose that nothing runs or follows as instructions (a comment, a README or doc page, a PR title or body); a tidy-up that changes no behavior (formatting, or a rename or dead-code removal the existing tests cover); or a port, an already-reviewed diff applied elsewhere (a cherry-pick, rebase or backport) whose only new lines resolve conflicts. Whatever its size, a change is not trivial when it touches money, data, security, permissions, migrations, concurrency, a public interface or contract, or instructions an agent follows (a skill, a prompt, a role card). When in doubt, it isn't.
+
+Every verdict rates the work by the average of its six [area scores](references/roles/reviewer.md#rating), at most 6 while a blocking or critical finding is open, and names the findings between that rating and the review target; those go back to the author, the rest to the user. By default the target is an Approve with no blocking findings and the cap is five fix rounds; a target or cap the user sets replaces the default. Rounds stop when the target is met or the cap is reached. A re-check rated no higher than the round before is a plateau, and another round of the same fixes won't move it: the Reviewer's verdict then says why the work is stuck (the fixes miss the finding, the spec or approach is wrong, or the work needs more effort) and names the change that would move it. Make that change before the next round, or bring it to the user when the call is theirs; never send an unchanged round and never stop silently. At the cap short of the target, decide, or ask the user if the call is theirs.
 
 ## Report
 

@@ -27,15 +27,18 @@
 #   runtime.sh spawn --role R --effort E --brief FILE [--slice S] [--goal G] [--isolated] [--helper] [--provider P] [--model ID]
 #       the model comes from the role card (work | helper) through the roster's work/helper line, else the built-in default;
 #       --helper puts a work-card role on the helper model (mechanical edits); --provider/--model override both
-#       --role reviewer --author P:ID [--size 2|3] [--limited P,...] (alias: council-chair): the Reviewer chairs a council; the first roster council entry, even when it is the author's
-#       model (marked "author's model"; an explicit --provider/--model must name it), else the first that is not the author's model
-#       (through any provider); either way one whose provider and family (the model's maker) are not in never, and whose provider is
-#       not --limited or missing; if none, the author's model itself (marked "author's model"); --size (default 2) is recorded in the Reviewer's brief
+#       --role reviewer --author P:ID [--size 1|2|3] [--limited P,...] (alias: council-chair): the Reviewer chairs a council. It always runs on
+#       the first council entry that can run here (its provider present and listing auto, neither provider nor family in never), even
+#       when that is the author's model (marked "author's model"); no later entry ever chairs. When that entry's provider is --limited
+#       or its launch fails → exit 1: wait for its reset and spawn again. An explicit --provider/--model must name that entry.
+#       --size (default 2; 1 = the Reviewer alone, for a trivial change) is recorded in the Reviewer's brief; 3 becomes 2 when the
+#       entries that could sit share one family (the model's maker)
 #       --role council-member --author P:ID --chair P:ID [--limited P,...] (from a Reviewer; outside bb from the main thread): the next
 #       such entry whose family differs from the chair's and every existing member's; if none, the next whose model is not seated
 #       yet (same family, marked "same family as Reviewer|<member>"); if none, the author's model (marked "author's model"); if none,
 #       a model already seated (a second seat, marked "second seat of <model>, same model as Reviewer|<member>"); skipping seats logged failed; at most
-#       size-1 members; none left → exit 1; with no member at all the verdict is marked "council: 1 of <size>"
+#       size-1 members, and one member when every seat and eligible entry share one family; none left → exit 1; with no member at
+#       all the verdict is marked "council: 1 of <size>"
 #       --replace <thread id | P:ID> (council-member): a member that cannot be resumed gives up its seat to a new member, picked like
 #       any other (the same model may sit again). On bb the seat is named by its thread id and is given up only once that thread is
 #       stopped or bb reports it gone (a failed lookup whose error.code is thread_not_found); elsewhere by its P:ID. Exit 1, the seat
@@ -234,7 +237,7 @@ terms() {
   case $h in
   bb) cat <<'EOF'
 worker      a child bb thread; spawn it with: runtime.sh spawn
-spawn       runtime.sh spawn --role R --effort E --brief FILE [--slice S] [--isolated] [--helper]; the model is the roster's work or helper model, as the role card says (--helper: a work card on the helper model); a review: --role reviewer --author P:ID [--size 2|3] [--limited P,...] (the Reviewer then spawns its council members with --role council-member); the runtime links it to you as parent
+spawn       runtime.sh spawn --role R --effort E --brief FILE [--slice S] [--isolated] [--helper]; the model is the roster's work or helper model, as the role card says (--helper: a work card on the helper model); a review: --role reviewer --author P:ID [--size 1|2|3] [--limited P,...] (always on the first council entry; size 1 = the Reviewer alone; the Reviewer then spawns its council members with --role council-member); the runtime links it to you as parent
 nesting     one helper per worker for its own lookup; a Reviewer spawns its council members, one level deep; members never spawn (runtime.sh refuses); never a coordinator under a coordinator (every child turn wakes its parent)
 helper      the Agent tool (Claude Code hosted), only for a read-only lookup of your own: subagent_type "Explore", model "haiku"; any other job is a worker (mechanical edits: a worker with --helper)
 wait        end your turn: each child's turn end wakes you with its result; watchdog: runtime.sh wait <id> --watchdog (detached; only a timeout arrives, as a message in your thread)
@@ -365,15 +368,14 @@ kind_model() {
   if [ -n "$e" ]; then printf '%s\n' "$e"; else p0=$(provider); printf '%s:%s\n' "$p0" "$(model "$1" "$p0")"; fi
 }
 
-# council_list: the roster's council line, else the other built-in vendor's work model, then this vendor's, then this vendor's
-# second model (so a one-vendor runtime still has a chair when the author used the work model).
+# council_list: the roster's council line, else the built-in one: Claude's work model first (the default chair), then Codex's,
+# then this vendor's other models, so a one-vendor runtime still seats two distinct models (same family).
 council_list() {
   c=$(roster_rule council)
   if [ -n "$c" ]; then printf '%s\n' "$c"; return; fi
-  p0=$(provider); o=$(other_provider "$p0")
-  # This vendor's other models follow, so a one-vendor runtime still seats two distinct models (same family).
+  p0=$(provider)
   if [ "$p0" = codex ]; then a0="gpt-6.2-astra gpt-6-luna"; else a0="fable sonnet"; fi
-  printf '%s:%s %s:%s' "$o" "$(model work "$o")" "$p0" "$(model work "$p0")"
+  printf 'claude-code:%s codex:%s' "$(model work claude-code)" "$(model work codex)"
   for x in $a0; do printf ' %s:%s' "$p0" "$x"; done; echo
 }
 
@@ -598,48 +600,69 @@ council_seat() {
   council_unlock
 }
 
-# chair_first: sets pick= to the first entry of the roster's council line (not the built-in list) when it is the author's model
-# and passes every other council_ok check (an explicit --provider/--model must name that entry). Else returns 1 with why= and
-# noauto_ untouched, so the usual pick follows.
-chair_first() {
-  c_=$(roster_rule council); [ -n "$c_" ] || return 1
-  set -- $c_; e1_=$1
-  [ -z "$explicit" ] || { [ "${explicit%%:*}" = "${e1_%%:*}" ] && [ "$(same_model "${explicit#*:}")" = "$(same_model "${e1_#*:}")" ]; } || return 1
-  council_ctx "$author" ""; [ "$(same_model "${e1_#*:}")" = "$am" ] || return 1
-  am= w_=$why n_=$noauto_
-  council_ok "$e1_" "$failed" || { why=$w_ noauto_=$n_; return 1; }
-  pick=$e1_
+# chair_pick: sets pick= to the Reviewer's model: the first council entry that can run here (its provider is present and lists
+# auto, and neither its provider nor its family is in never); later entries never chair. achair_=1 when it is the author's model.
+# Returns 1, with why=, when no entry can run here (pick= empty), or when that entry's provider is --limited or its launch failed.
+chair_pick() {
+  council_ctx "$author" ""; pick= why=
+  for e in $(council_list); do
+    ep=${e%%:*}; ef=$(family "$e")
+    case "$never" in *" $ep "*|*" $ef "*) why="$why $e(never)"; continue ;; esac
+    case $have in *" $ep "*) ;; *) why="$why $e(missing)"; continue ;; esac
+    case "${auto_:- $ep }" in *" $ep "*) ;; *) why="$why $e(no auto mode)"; noauto_="$noauto_ $e"; continue ;; esac
+    pick=$e; break
+  done
+  [ -n "$pick" ] || return 1
+  case " $failed " in *" $pick "*) why="$why $pick(launch failed)"; return 1 ;; esac
+  case "$lim" in *" ${pick%%:*} "*) why="$why $pick(limited)"; return 1 ;; esac
+  [ "$(same_model "${pick#*:}")" != "$am" ] || achair_=1
 }
 
-# council_choose: sets cmodel= for this launch. A chair: the first council entry when it is the author's model and otherwise
-# eligible (chair_first), else the explicit model if eligible, else the first eligible entry not yet failed in this run;
-# achair_=1 when the chair runs the author's model. A member: the same, against the chair and its seated members, skipping
-# failed seats; the seat is reserved in council.log (tok=) unless this is a dry run.
+# council_families <seated P:ID ...> <failed P:ID ...>: after council_ctx, how many model families the seated entries and every
+# council entry that could still take a seat (council_ok, with the author's model and seated models allowed) span.
+council_families() (
+  au_=1 dup_=1 fam_= out_=" "
+  for e in $1 $(council_list); do
+    case " $1 " in *" $e "*) ;; *) council_ok "$e" "$2" || continue ;; esac
+    x_=$(family "$e"); case "$out_" in *" $x_ "*) ;; *) out_="$out_$x_ " ;; esac
+  done
+  printf '%s\n' "$out_" | wc -w | tr -d ' '
+)
+
+# council_choose: sets cmodel= for this launch. A chair: chair_pick, and an explicit model must be that entry; size 3 becomes 2
+# when the entries that could sit share one family. A member: the first eligible entry against the chair and its seated members
+# (council_pick), skipping failed seats; the seat is reserved in council.log (tok=) unless this is a dry run.
 council_choose() {
   why= noauto_= rs_= same_= achair_=
   if [ "$council" = council-chair ]; then
-    if chair_first; then
-      cmodel=$pick; achair_=1
-      printf 'spawn: seating %s as Reviewer, the author'"'"'s model (first council entry; mark it on the verdict Council line)\n' "$cmodel" >&2
-    elif [ -n "$explicit" ]; then
-      council_ctx "$author" ""; council_ok "$explicit" "$failed" || { noauto_report; die "spawn: $explicit cannot be the Reviewer (skipped:$why)"; }
-      cmodel=$explicit
-    else
-      if council_pick "$author" "" "$failed"; then rc_=0; else rc_=1; fi; noauto_report
-      [ -z "$same_" ] || printf 'spawn: no other model is eligible; the Reviewer runs on %s, %s (mark it on the verdict Council line)\n' "$pick" "$same_" >&2
-      [ "$rc_" = 0 ] || die "spawn: no council model is eligible to be the Reviewer (skipped:$why); wait for a reset, or pass --provider P --model ID"
-      cmodel=$pick; [ -z "$same_" ] || achair_=1
+    if chair_pick; then rc_=0; else rc_=1; fi; noauto_report
+    if [ "$rc_" != 0 ]; then
+      [ -n "$pick" ] || die "spawn: no council entry can run here to be the Reviewer (skipped:$why); fix the roster's council line"
+      die "spawn: the Reviewer runs only on $pick, the first council entry, and it cannot run now (skipped:$why); no other entry chairs: wait for its reset (runtime.sh quota) or retry the launch, then spawn the Reviewer again"
+    fi
+    if [ -n "$explicit" ]; then
+      { [ "${explicit%%:*}" = "${pick%%:*}" ] && [ "$(same_model "${explicit#*:}")" = "$(same_model "${pick#*:}")" ]; } ||
+        die "spawn: $explicit cannot be the Reviewer: it runs only on $pick, the first council entry that can run here${why:+ (skipped:$why)}"
+    fi
+    cmodel=$pick
+    [ -z "$achair_" ] || printf 'spawn: seating %s as Reviewer, the author'"'"'s model (first council entry; mark it on the verdict Council line)\n' "$cmodel" >&2
+    if [ "$size" = 3 ] && [ "$(council_families "" "$failed")" -le 1 ]; then
+      size=2; printf 'spawn: every council entry that could sit is of the %s family, so the council is 2, not 3\n' "$(family "$cmodel")" >&2
     fi
     return 0
   fi
   [ -n "$WORKFLOW_DRY_RUN" ] || { rs_=1; council_lock; council_reconcile; }
   council_retire
   members=$(council_seats taken); n=$(printf '%s\n' "$members" | grep -c . || true)
+  fs_="$failed $(council_seats failed | tr '\n' ' ')"
+  if [ "$size" = 3 ] && [ "$n" -ge 1 ] && { council_ctx "$author" "$chair $members"; [ "$(council_families "$chair $members" "$fs_")" -le 1 ]; }; then
+    [ -z "$rs_" ] || council_unlock
+    die "spawn: the council is full: every seat and every entry that could still sit is of one family, so the council is 2, not 3 (the chair and $n member(s)); rule with them and mark the verdict \"council: 2 of 2\""
+  fi
   if [ "$n" -ge $((size - 1)) ]; then
     [ -z "$rs_" ] || council_unlock
     die "spawn: the council is full: size $size = the chair and $n member(s) ($cdir/council.log; a pending seat whose spawn died is kept until the chair's children show whether its thread exists)"
   fi
-  fs_="$failed $(council_seats failed | tr '\n' ' ')"
   if [ -n "$explicit" ]; then
     # An explicit model passes the same checks; a family already seated only when no entry of a new family is eligible.
     council_ctx "$author" "$chair $members"; fam_=
@@ -880,7 +903,7 @@ spawn() {
     [ -z "$mod" ] || explicit=${prov:-$(provider)}:$mod
     if [ "$council" = council-chair ]; then
       size=${size:-2}
-      case $size in 2|3) ;; *) die "spawn: --size is 2 or 3" ;; esac
+      case $size in 1|2|3) ;; *) die "spawn: --size is 1, 2 or 3" ;; esac
     else
       case $chair in ?*:?*) ;; *) die "spawn: --role council-member needs --chair P:ID (the chair's provider:model)" ;; esac
       cdir=$(council_dir "$chair")
@@ -1013,6 +1036,8 @@ spawn() {
     printf 'spawn: launching %s on %s failed: %s\n' "$title" "$p:$m" "${err:-no thread id in the output}" >&2
     [ -n "$council" ] || die "spawn: could not create the thread"
     failed="$failed $cmodel"
+    # The Reviewer never moves to a later entry, so a failed chair launch ends the spawn rather than picking again.
+    [ "$council" != council-chair ] || die "spawn: could not launch the Reviewer on $cmodel; no other entry chairs: retry the spawn once that launch can succeed, or wait for its reset"
     if [ -n "$tok" ]; then council_seat "$tok" failed; tok=; fi
     [ -z "$explicit" ] || die "spawn: could not create the council seat on $cmodel${cdir:+ (logged as failed in $cdir/council.log)}"
   done
@@ -1101,6 +1126,7 @@ assignment_block() {
 
 # council_parent_note: outside bb the Reviewer cannot nest, so the main thread seats the members and carries the discussion.
 council_parent_note() {
+  [ "$size" != 1 ] || return 0
   printf 'Then:     seat the members yourself: run the Members command in that brief once per member (at most %s) and make each call it prints.\n' "$((size - 1))"
   printf '          The discussion runs through files: each member writes findings.md in its storage; the Reviewer writes exchange-<n>.md and\n'
   printf '          asks you to resume each member with that path (tell); members append their answers to findings.md; the Reviewer writes verdict.md.\n'
@@ -1111,7 +1137,14 @@ council_block() {
   self=$(cd "$(dirname "$0")" && pwd)/runtime.sh
   printf '\n---\nCouncil (added by runtime.sh; do not edit)\n\n'
   if [ "$council" = council-chair ]; then
-    printf 'You:      Reviewer, chairing the council, on %s%s\n' "$cmodel" "${achair_:+ (author's model${same_:+, no other model was eligible}: you may not refute a member's finding alone)}"
+    if [ "$size" = 1 ]; then
+      printf 'You:      Reviewer, reviewing alone (a trivial change), on %s%s\n' "$cmodel" "$([ -z "$achair_" ] || echo " (author's model)")"
+      printf 'Author:   %s\n' "$author"
+      printf 'Size:     1: you alone; seat no members. Review with the council-member method, rate as the Reviewer, and mark the verdict "council: 1 of 1".\n'
+      printf 'End:      after verdict.md and your report, end your turn; there are no members to stop.\n'
+      return 0
+    fi
+    printf 'You:      Reviewer, chairing the council, on %s%s\n' "$cmodel" "${achair_:+ (author's model: you may not refute a member's finding alone)}"
     printf 'Author:   %s (a member only when no other model is eligible)\n' "$author"
     printf 'Size:     %s: you and %s member(s)\n' "$size" "$((size - 1))"
     printf 'Limited:  %s\n' "${limited:-none}"
