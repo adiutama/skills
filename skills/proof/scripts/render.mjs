@@ -113,15 +113,159 @@ export function markdown(src) {
   return out.join('\n');
 }
 
+// ---------- syntax highlighting ----------
+// One sticky regex per language scans the whole block, so a multi-line comment or string is one token;
+// tokens are then split per line, each line closing its own spans. Text is escaped once, at output.
+
+const RX = {
+  slash: String.raw`\/\/[^\n]*`,
+  block: String.raw`\/\*[\s\S]*?(?:\*\/|$)`,
+  hash: String.raw`#[^\n]*`,
+  shHash: String.raw`(?<!\S)#[^\n]*`,
+  dq: String.raw`"(?:\\.|[^"\\\n])*"?`,
+  sq: String.raw`'(?:\\.|[^'\\\n])*'?`,
+  bt: String.raw`\x60(?:\\[\s\S]|[^\x60\\])*\x60?`,
+  tdq: String.raw`"""[\s\S]*?(?:"""|$)`,
+  tsq: String.raw`'''[\s\S]*?(?:'''|$)`,
+  num: String.raw`-?\b(?:0[xX][\da-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)(?:[a-zA-Z_%]\w*)?\b%?`,
+  bol: String.raw`(?<=^|\n)[ \t]*`,
+};
+const words = (s) => new Set(s.split(' '));
+const C_KW = 'if else for while do switch case break continue return default try catch finally throw new this super null true false class static';
+const LANGS = {
+  js: { c: [RX.slash, RX.block], s: [RX.bt, RX.dq, RX.sq], caps: true,
+    kw: `${C_KW} const let var function import export from async await typeof instanceof in of undefined void delete yield extends get set as interface type enum implements private public protected readonly declare namespace keyof satisfies abstract`,
+    bi: 'console Math JSON Object Array String Number Boolean Promise Map Set Date Error RegExp Symbol window document process require module string number boolean any unknown never' },
+  py: { c: [RX.hash], s: [String.raw`(?:\b[rRbBfFuU]{1,2})?(?:${RX.tdq}|${RX.tsq}|${RX.dq}|${RX.sq})`], extra: [['f', String.raw`@[\w.]+`]], caps: true,
+    kw: 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield match case self',
+    bi: 'print len range int str float bool list dict set tuple type object isinstance super open enumerate zip map filter sorted any all min max sum' },
+  go: { c: [RX.slash, RX.block], s: [RX.bt, RX.dq, String.raw`'(?:\\.|[^'\\\n])+'`], caps: false,
+    kw: 'break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false iota',
+    bi: 'string int int64 int32 uint byte rune float64 bool error any len cap make append new panic recover copy delete' },
+  rust: { c: [RX.slash, RX.block], s: [RX.dq, String.raw`'(?:\\.|[^'\\\n])'`], extra: [['f', String.raw`[A-Za-z_]\w*!(?=[(\[{])`]], caps: true,
+    kw: 'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while',
+    bi: 'i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str String Vec Option Some None Result Ok Err Box' },
+  jvm: { c: [RX.slash, RX.block], s: [RX.tdq, RX.dq, RX.sq], extra: [['t', String.raw`@\w+`]], caps: true,
+    kw: `${C_KW} abstract assert boolean byte char double enum extends final float implements import instanceof int interface long native package private protected public short synchronized throws transient void volatile var val fun object when is in out companion data sealed open override lateinit by`,
+    bi: 'String Integer Long List Map Set System Object Unit Any' },
+  rb: { c: [RX.hash, String.raw`${RX.bol}=begin[\s\S]*?(?:\n=end[^\n]*|$)`], s: [RX.dq, RX.sq, String.raw`(?<![:\w]):[A-Za-z_]\w*[?!]?`], extra: [['t', String.raw`@@?\w+`]], caps: true,
+    kw: 'alias and begin break case class def defined? do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield require attr_reader attr_accessor puts' },
+  php: { c: [RX.slash, RX.block, RX.hash], s: [RX.dq, RX.sq], extra: [['t', String.raw`\$\w+`], ['k', String.raw`<\?php|\?>`]], caps: true,
+    kw: `${C_KW} function echo foreach as array public private protected namespace use fn match readonly extends implements interface trait abstract final const require include` },
+  sh: { c: [RX.shHash], s: [RX.dq, String.raw`'[^'\n]*'?`], extra: [['t', String.raw`\$(?:\{[^}\n]*\}?|\w+|[@#?$!*-])`]],
+    kw: 'if then else elif fi for while until do done case esac in function return export local set unset source exit',
+    bi: 'echo cd ls cat grep sed awk curl git npm pnpm node test printf read' },
+  sql: { c: [String.raw`--[^\n]*`, RX.block], s: [RX.sq, RX.dq], ci: true,
+    kw: 'select from where and or not insert into values update set delete create table alter drop index on join left right inner outer full cross group by order having limit offset as distinct union all null is in exists between like case when then else end primary key foreign references default begin commit rollback returning with',
+    bi: 'count sum avg min max coalesce now int integer bigint text varchar boolean timestamp numeric serial uuid' },
+  json: { c: [], s: [], extra: [['t', String.raw`${RX.dq}(?=\s*:)`], ['s', RX.dq]], kw: 'true false null' },
+  yaml: { c: [RX.shHash], s: [RX.dq, RX.sq], extra: [['t', String.raw`(?!-\s)[^\s:#'"\[\]{},][^\n:#]*?(?=[ \t]*:(?:[ \t]|\n|$))`], ['f', String.raw`[&*][\w-]+`]], kw: 'true false null yes no on off ~' },
+  toml: { c: [RX.hash], s: [RX.tdq, RX.tsq, RX.dq, RX.sq], extra: [['k', String.raw`${RX.bol}\[\[?[^\]\n]*\]\]?`], ['t', String.raw`[A-Za-z_][\w.\-]*(?=[ \t]*=)`]], kw: 'true false' },
+  css: { c: [RX.block], s: [RX.dq, RX.sq], extra: [['k', String.raw`@[\w-]+|!important`], ['n', String.raw`#[\da-fA-F]{3,8}\b`], ['t', String.raw`-{0,2}[a-zA-Z][\w-]*(?=\s*:[^{};\n]*[;}\n])`]], kw: '' },
+  html: { c: [String.raw`<!--[\s\S]*?(?:-->|$)`], s: [RX.dq, RX.sq], extra: [['k', String.raw`<[!?]?\/?[A-Za-z][\w:.-]*|\/?>|\?>`], ['t', String.raw`[A-Za-z_:][\w:.-]*(?==)`], ['n', String.raw`&#?\w+;`]], kw: '', plainWords: true },
+  dockerfile: { c: [String.raw`${RX.bol}#[^\n]*`], s: [RX.dq, RX.sq], extra: [['k', String.raw`${RX.bol}(?:FROM|RUN|CMD|LABEL|EXPOSE|ENV|ADD|COPY|ENTRYPOINT|VOLUME|USER|WORKDIR|ARG|ONBUILD|STOPSIGNAL|HEALTHCHECK|SHELL|AS)\b`], ['t', String.raw`\$\{?\w+\}?`]], kw: '', plainWords: true },
+};
+const ALIAS = { ts: 'js', tsx: 'js', jsx: 'js', mjs: 'js', cjs: 'js', mts: 'js', cts: 'js', typescript: 'js', javascript: 'js', python: 'py', golang: 'go', rs: 'rust',
+  java: 'jvm', kotlin: 'jvm', kt: 'jvm', kts: 'jvm', ruby: 'rb', bash: 'sh', zsh: 'sh', fish: 'sh', shell: 'sh', yml: 'yaml', htm: 'html', xml: 'html', svg: 'html', patch: 'diff', docker: 'dockerfile' };
+
+// A fence tag for a code cell without one, from its path (`src/a.ts:4-9` → ts); '' when unknown.
+export function tagOf(file) {
+  const p = String(file || '').replace(/:[\d-]*$/, '');
+  const t = /(^|\/)dockerfile$/i.test(p) ? 'dockerfile' : path.extname(p).slice(1).toLowerCase();
+  return langOf(t) ? t : '';
+}
+
+// The highlighter's language for a fence tag; null when it has none.
+export function langOf(tag) {
+  let l = String(tag || '').toLowerCase();
+  l = ALIAS[l] || l;
+  return LANGS[l] || l === 'diff' || l === 'http' ? l : null;
+}
+
+const compiled = {};
+function scanner(l) {
+  if (compiled[l]) return compiled[l];
+  const spec = LANGS[l];
+  const rules = [...spec.c.map((r) => ['c', r]), ...(spec.extra || []), ...spec.s.map((r) => ['s', r]), ['n', RX.num], ['w', String.raw`[A-Za-z_$][\w$]*`], ['p', String.raw`[^\w\s]`], ['', String.raw`[\s\S]`]];
+  return (compiled[l] = { rules, re: new RegExp(rules.map(([, r]) => `(${r})`).join('|'), 'y'), kw: words(spec.kw), bi: words(spec.bi || ''), spec });
+}
+
+function tokenize(text, l) {
+  const { rules, re, kw, bi, spec } = scanner(l);
+  const out = [];
+  re.lastIndex = 0;
+  let m;
+  while (re.lastIndex < text.length && (m = re.exec(text))) {
+    let k = 1;
+    while (m[k] === undefined) k++;
+    let cls = rules[k - 1][0];
+    if (cls === 'w') {
+      const w = spec.ci ? m[0].toLowerCase() : m[0];
+      cls = spec.plainWords ? '' : kw.has(w) ? 'k' : bi.has(w) ? 't' : /^\s*\(/.test(text.slice(re.lastIndex, re.lastIndex + 40)) ? 'f' : spec.caps && /^[A-Z]\w*[a-z]\w*$/.test(m[0]) ? 't' : '';
+    }
+    if (spec.plainWords && cls === 'p') cls = '';
+    out.push([cls, m[0]]);
+  }
+  return out;
+}
+
+function httpTokens(lines) {
+  const blank = lines.findIndex((x) => !x.trim());
+  const head = blank < 0 ? lines : lines.slice(0, blank);
+  const out = [];
+  head.forEach((line, k) => {
+    if (k) out.push(['', '\n']);
+    const m = k === 0 ? line.match(/^(HTTP\/[\d.]+)(\s+)(\d{3})(.*)$/) || line.match(/^([A-Z]+)(\s+)(\S+)(.*)$/) : line.match(/^([\w-]+)(:)(.*)$/);
+    if (!m) return out.push(['', line]);
+    if (k) out.push(['t', m[1]], ['p', m[2]], ['', m[3]]);
+    else if (m[1].startsWith('HTTP/')) out.push(['t', m[1]], ['', m[2]], ['n', m[3]], ['', m[4]]);
+    else out.push(['k', m[1]], ['', m[2]], ['s', m[3]], ['', m[4]]);
+  });
+  if (blank >= 0) {
+    const body = lines.slice(blank).join('\n');
+    out.push(['', '\n'], .../^\s*[[{]/.test(body) ? tokenize(body, 'json') : [['', body]]);
+  }
+  return out;
+}
+
+// Highlighted lines as [{html, cls}] for a known language, else null.
+export function highlight(lines, lang) {
+  const l = langOf(lang);
+  if (!l) return null;
+  if (l === 'diff') {
+    return lines.map((x) => {
+      const head = /^(diff |index |\+\+\+ |--- |\+\+\+$|---$)/.test(x);
+      const cls = head ? '' : x[0] === '+' ? 'add' : x[0] === '-' ? 'del' : '';
+      const tok = head ? 'c' : x.startsWith('@@') ? 'k' : '';
+      return { cls, html: tok ? `<span class="t${tok}">${esc(x)}</span>` : esc(x) };
+    });
+  }
+  const tokens = l === 'http' ? httpTokens(lines) : tokenize(lines.join('\n'), l);
+  const out = [[]];
+  for (const [cls, text] of tokens) {
+    text.split('\n').forEach((part, k) => {
+      if (k) out.push([]);
+      if (!part) return;
+      const line = out[out.length - 1];
+      const last = line[line.length - 1];
+      if (last && last[0] === cls) last[1] += part;
+      else line.push([cls, part]);
+    });
+  }
+  return out.map((line) => ({ cls: '', html: line.map(([c, t]) => (c ? `<span class="t${c}">${esc(t)}</span>` : esc(t))).join('') }));
+}
+
 // A <pre> whose lines wrap, optionally numbered from `start`, collapsed after COLLAPSE_AFTER lines.
 function preBlock(lines, { lang = '', start = null, cls = '' } = {}) {
   while (lines.length && !lines[lines.length - 1].trim()) lines = lines.slice(0, -1);
   const long = lines.length > COLLAPSE_AFTER;
+  const hl = highlight(lines, lang);
   const body = lines
     .map((l, k) => {
       const n = start != null ? ` data-n="${start + k}"` : '';
       const more = long && k >= COLLAPSE_AFTER ? ' more' : '';
-      return `<span class="l${more}"${n}>${esc(l) || ' '}</span>`;
+      const add = hl?.[k].cls ? ` ${hl[k].cls}` : '';
+      return `<span class="l${add}${more}"${n}>${(hl ? hl[k].html : esc(l)) || ' '}</span>`;
     })
     .join('');
   const pre = `<pre class="${[cls, start != null ? 'numbered' : '', long ? 'collapsed' : ''].filter(Boolean).join(' ')}"${lang ? ` data-lang="${esc(lang)}"` : ''}>${body}</pre>`;
@@ -369,7 +513,7 @@ function renderCell(cell, baseDir, warn) {
     case 'code': {
       argHtml = `<code class="arg">${esc(cell.arg)}</code>`;
       const start = Number((cell.arg.match(/:(\d+)/) || [])[1]) || null;
-      inner = (text ? markdown(text) : '') + blocks.map((b) => preBlock(b.lines, { lang: b.lang, start })).join('');
+      inner = (text ? markdown(text) : '') + blocks.map((b) => preBlock(b.lines, { lang: b.lang || tagOf(cell.arg), start })).join('');
       break;
     }
     case 'run':
@@ -554,8 +698,8 @@ const CLIENT = String.raw`
 `;
 
 const CSS = `
-:root{--bg:#fff;--fg:#1c1e21;--muted:#5b616b;--line:#dfe2e6;--card:#f6f7f9;--code:#f1f3f5;--accent:#1f5fbf;--ok:#1a7f37;--warn:#9a6700;--bad:#c62828;--okbg:#e9f6ec;--warnbg:#fff6dd;--badbg:#fdecec}
-@media (prefers-color-scheme:dark){:root{--bg:#15171a;--fg:#e6e8eb;--muted:#a0a6ae;--line:#30343a;--card:#1d2024;--code:#1a1d21;--accent:#7cb3ff;--ok:#5fd17a;--warn:#e3b341;--bad:#ff7b72;--okbg:#14291b;--warnbg:#2d2510;--badbg:#341a1a}}
+:root{--bg:#fff;--fg:#1c1e21;--muted:#5b616b;--line:#dfe2e6;--card:#f6f7f9;--code:#f1f3f5;--accent:#1f5fbf;--ok:#1a7f37;--warn:#9a6700;--bad:#c62828;--okbg:#e9f6ec;--warnbg:#fff6dd;--badbg:#fdecec;--hc:#5c6670;--hs:#0b7330;--hn:#a14a00;--hk:#9a2a99;--ht:#0a6b80;--hf:#1f5bb8;--hp:#4d5560;--hadd:#17692e;--haddbg:#e3f4e7;--hdel:#b42318;--hdelbg:#fbe4e2}
+@media (prefers-color-scheme:dark){:root{--bg:#15171a;--fg:#e6e8eb;--muted:#a0a6ae;--line:#30343a;--card:#1d2024;--code:#1a1d21;--accent:#7cb3ff;--ok:#5fd17a;--warn:#e3b341;--bad:#ff7b72;--okbg:#14291b;--warnbg:#2d2510;--badbg:#341a1a;--hc:#8b949e;--hs:#7ee0a0;--hn:#f2a66b;--hk:#d7a6ff;--ht:#5fd0e6;--hf:#82b8ff;--hp:#b0b7c0;--hadd:#6fdc8c;--haddbg:#16301f;--hdel:#ff8b82;--hdelbg:#3a1c1c}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-wrap:anywhere}
@@ -596,6 +740,8 @@ pre.numbered .l{position:relative;padding-left:46px}
 pre.numbered .l::before{content:attr(data-n);position:absolute;left:0;width:36px;text-align:right;color:var(--muted);opacity:.8}
 pre.out{border-left:3px solid var(--muted)}
 pre.collapsed .more{display:none}
+.tc{color:var(--hc);font-style:italic}.ts{color:var(--hs)}.tn{color:var(--hn)}.tk{color:var(--hk)}.tt{color:var(--ht)}.tf{color:var(--hf)}.tp{color:var(--hp)}
+pre .l.add{color:var(--hadd);background:var(--haddbg)}pre .l.del{color:var(--hdel);background:var(--hdelbg)}
 .showall,.ctoggle,#copy,#closeManual{font:inherit;font-size:12.5px;color:var(--accent);background:none;border:1px solid var(--line);border-radius:6px;padding:3px 9px;cursor:pointer}
 .showall{margin:-2px 0 6px}
 figure{margin:8px 0}

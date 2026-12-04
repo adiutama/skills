@@ -46,6 +46,18 @@ export function resolveTotal(lines: Line[]): Money {
 Invoice 42 after reparse, total 120
 :::
 
+::: run git diff 9f8e7d6 -- src/kernel/resolver.ts
+```diff
+diff --git a/src/kernel/resolver.ts b/src/kernel/resolver.ts
+--- a/src/kernel/resolver.ts
++++ b/src/kernel/resolver.ts
+@@ -44,3 +44,3 @@ export function resolveTotal(lines: Line[]): Money {
+-  const net = sum(lines.map((l) => l.qty * l.unitPrice)) - sum(lines.map((l) => l.discount));
++  const net = lines.map((l) => l.qty * l.unitPrice - l.discount);
+   const tax = net.map((n, i) => n * lines[i].taxRate);
+```
+:::
+
 ## Claim 2 · The reparse endpoint returns the corrected total
 status: ✅ · source: spec: R4 in docs/specs/reparse.md
 
@@ -112,6 +124,17 @@ invoice 30 ok
 invoice 31 ok
 invoice 32 ok
 timeout after 32 invoices (seeded DB too small to finish)
+```
+:::
+
+::: code scripts/seed_invoices.py:3-9
+```
+def seed(db, count: int = 32) -> None:
+    """Insert `count` invoices; the bench needs 500,
+    so this seed is why the run stops at 32."""
+    for n in range(1, count + 1):
+        db.execute("INSERT INTO invoices (id, total) VALUES (?, ?)", (n, 145))  # old total
+    print(f"seeded {count}")
 ```
 :::
 

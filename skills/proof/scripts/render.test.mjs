@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parse, render, compileFeedback, cellLabel, normalizeStatus, assetPath, insideAssets, CELL_TYPES, MERMAID_CDN } from './render.mjs';
+import { parse, render, highlight, tagOf, compileFeedback, cellLabel, normalizeStatus, assetPath, insideAssets, CELL_TYPES, MERMAID_CDN } from './render.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(HERE, 'fixtures/sample');
@@ -22,7 +22,7 @@ test('parses every cell type and assigns ids per claim, claim 0 outside claims',
   assert.equal(meta.request, 'make reparse fix totals without patching the UI');
   const cells = sections.flatMap((s) => s.items);
   for (const t of CELL_TYPES) assert.ok(cells.some((c) => c.type === t), `fixture has a ${t} cell`);
-  assert.deepEqual(cells.map((c) => c.id), ['C0.1', 'C1.1', 'C1.2', 'C1.3', 'C1.4', 'C2.1', 'C2.2', 'C3.1', 'C3.2', 'C4.1', 'C0.2']);
+  assert.deepEqual(cells.map((c) => c.id), ['C0.1', 'C1.1', 'C1.2', 'C1.3', 'C1.4', 'C1.5', 'C2.1', 'C2.2', 'C3.1', 'C3.2', 'C3.3', 'C4.1', 'C0.2']);
   assert.deepEqual(claims.map((c) => [c.n, c.status, c.source]), [
     [1, '✅', 'user'], [2, '✅', 'spec: R4 in docs/specs/reparse.md'], [3, '⚠️', 'inferred'], [4, '❌', 'user'],
   ]);
@@ -127,11 +127,41 @@ test('page has summary, counts, cell labels, a comment box per claim and cell, a
   assert.match(html, /✅ 2 proven.*⚠️ 1 not verified.*❌ 1 broken/s);
   assert.match(html, /href="#claim-3"/);
   assert.match(html, />C1\.3 · run</);
-  assert.equal((html.match(/class="comment"/g) || []).length, 4 + 11);
+  assert.equal((html.match(/class="comment"/g) || []).length, 4 + 13);
   assert.match(html, /Show all 33 lines/);
   assert.match(html, /data-n="42"/);
   // The how-to-give-feedback hint lives in the page, so the chat reply stays three lines.
   assert.match(html, /<p class="hint">Comment on any claim or cell, then Copy feedback and paste it into the chat\.<\/p>/);
+});
+
+test('code is highlighted per language; hostile text stays inert and round-trips exactly', () => {
+  const unesc = (h) => h.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  const evil = `</script><img src=x onerror=alert(1)> "it's" 'a"b' & &amp;`;
+  const src = `// ${evil}\n/* ${evil}\n${evil} */ const s = "${evil.replace(/"/g, '\\"')}";\n# ${evil}\n<a title="${evil}">x</a>\n-- ${evil}\n+ ${evil}`;
+  for (const lang of ['ts', 'tsx', 'js', 'jsx', 'mjs', 'py', 'go', 'rust', 'java', 'kotlin', 'rb', 'php', 'sh', 'bash', 'zsh', 'fish', 'sql', 'json', 'yaml', 'toml', 'css', 'html', 'xml', 'http', 'diff', 'dockerfile']) {
+    const lines = highlight(src.split('\n'), lang);
+    assert.ok(lines, `${lang} is known`);
+    const html = lines.map((l) => l.html).join('\n');
+    assert.ok(!/<(?!\/?span[ >])/.test(html), `${lang}: only span tags`);
+    assert.equal(unesc(html), src, `${lang}: text round-trips`);
+  }
+  assert.equal(highlight(['x'], 'text'), null);
+  assert.equal(highlight(['x'], ''), null);
+  // A multi-line comment or string colours its own lines and stops there.
+  const ts = highlight(['/* a', ' b */ const x = 1;', 'let t = `q', 'r` + 2 // c', 'const y = "open', 'return 3'], 'ts').map((l) => l.html);
+  assert.equal(ts[1], '<span class="tc"> b */</span> <span class="tk">const</span> x <span class="tp">=</span> <span class="tn">1</span><span class="tp">;</span>');
+  assert.equal(ts[3], '<span class="ts">r`</span> <span class="tp">+</span> <span class="tn">2</span> <span class="tc">// c</span>');
+  assert.equal(ts[5], '<span class="tk">return</span> <span class="tn">3</span>');
+  const py = highlight(['x = """doc', 'more"""', 'y = 1  # n'], 'py').map((l) => l.html);
+  assert.equal(py[1], '<span class="ts">more&quot;&quot;&quot;</span>');
+  assert.match(py[2], /<span class="tc"># n<\/span>$/);
+  assert.deepEqual(highlight(['@@ -1 +1 @@', '-old', '+new', ' same'], 'diff').map((l) => l.cls), ['', 'del', 'add', '']);
+  // In the page: an untagged code cell takes its language from the path; text output stays plain.
+  assert.deepEqual([tagOf('scripts/seed_invoices.py:3-9'), tagOf('Dockerfile'), tagOf('notes.txt:1')], ['py', 'dockerfile', '']);
+  const { html } = renderFixture();
+  assert.match(html, /<pre class="numbered" data-lang="py"><span class="l" data-n="3"><span class="tk">def<\/span>/);
+  assert.match(html, /<span class="l add">\+  const net = lines.map\(\(l\) =&gt; /);
+  assert.match(html, /data-lang="text"><span class="l">--- at base 9f8e7d6/);
 });
 
 test('feedback: general note first, then document order, claim comments included', () => {

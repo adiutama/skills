@@ -53,6 +53,7 @@ status: ✅ · source: user · quote: "reparse should fix it, never patch the UI
 - **request**: `curl -sS -i --max-time 30`, pretty-printed bodies, headers that matter; secrets `‹redacted›`.
 - **screenshot**: JPEG, about 1280 px wide or the viewport you tested. Images are inlined into the HTML; past 5 MB in total the renderer downscales them.
 - **video**: stays a file beside `proof.html` (`assets/…mp4`), played in place, with a link fallback.
+- **Highlighting**: fences tagged ts/tsx/js/jsx/mjs, py, go, rust, java/kotlin, rb, php, sh/bash/zsh/fish, sql, json, yaml, toml, css, html/xml, http, diff or dockerfile are syntax-highlighted at render (no network); a `code` fence without a tag takes its language from the path's extension; `text` and unknown tags stay plain.
 - **diagram**: mermaid renders when the panel can reach its CDN, and shows its source otherwise, so keep it readable as text.
 
 ## Renderer
