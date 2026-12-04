@@ -1,0 +1,6 @@
+policy:
+  allow_implicit_invocation: false
+interface:
+  display_name: "Proof"
+  short_description: "Prove work against what you wanted, in one private HTML document with feedback boxes"
+  default_prompt: "Use $proof to prove the work on this branch."

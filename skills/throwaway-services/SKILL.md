@@ -6,7 +6,7 @@ argument-hint: '[start] [<service>,…] [--for <worktree>] [--version <n>] | see
 compatibility: Needs the service's server binaries, or Docker.
 metadata:
   version: "2.0.0"
-  related: "evidence, pr-review, pr-testing"
+  related: "evidence, pr-review, pr-testing, proof"
 ---
 
 ## Runtime
