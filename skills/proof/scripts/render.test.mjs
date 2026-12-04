@@ -164,6 +164,29 @@ test('code is highlighted per language; hostile text stays inert and round-trips
   assert.match(html, /data-lang="text"><span class="l">--- at base 9f8e7d6/);
 });
 
+test('highlighting never shifts or drops lines, and big bodies render', () => {
+  const unesc = (h) => h.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  const samples = ['', 'GET /a HTTP/1.1', 'Host: x', '', '{', '  "a": 1', '}', '', '/* c', 'd */ "s', '"""t', 'u"""', '-x', '+y', '@@ z'];
+  for (const lang of ['ts', 'py', 'go', 'rust', 'java', 'rb', 'php', 'sh', 'sql', 'json', 'yaml', 'toml', 'css', 'html', 'http', 'diff', 'dockerfile']) {
+    for (let a = 0; a < samples.length; a++) {
+      const lines = samples.slice(a);
+      assert.equal(highlight(lines, lang).length, lines.length, `${lang} from line ${a}`);
+    }
+  }
+  // An http fence that starts blank keeps every line, body included.
+  const src = ['', 'GET /a HTTP/1.1', 'Host: x', '', '{', '  "a": 1', '}'];
+  const page = render(`::: request GET /a → 200\n\`\`\`http\n${src.join('\n')}\n\`\`\`\n:::\n`, { baseDir: os.tmpdir() });
+  const pre = page.match(/<pre[^>]*data-lang="http">([\s\S]*?)<\/pre>/)[1];
+  const shown = pre.split('</span><span class="l">').map((l) => unesc(l));
+  assert.deepEqual(shown, src.map((l) => l || ' '));
+  // A ~130 KB JSON response body (~130k tokens) highlights without overflowing the stack.
+  const big = `[${'1,'.repeat(65000)}1]`;
+  assert.ok(big.length > 130000);
+  const hl = highlight(['HTTP/1.1 200 OK', 'content-type: application/json', '', big], 'http');
+  assert.equal(hl.length, 4);
+  assert.equal(unesc(hl[3].html), big);
+});
+
 test('feedback: general note first, then document order, claim comments included', () => {
   const { sections } = parse(SOURCE);
   const labels = Object.fromEntries(sections.flatMap((s) => s.items).map((c) => [c.id, cellLabel(c)]));

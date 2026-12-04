@@ -223,7 +223,8 @@ function httpTokens(lines) {
   });
   if (blank >= 0) {
     const body = lines.slice(blank).join('\n');
-    out.push(['', '\n'], .../^\s*[[{]/.test(body) ? tokenize(body, 'json') : [['', body]]);
+    if (head.length) out.push(['', '\n']); // separates the last header from the body; none when the fence starts blank
+    for (const t of /^\s*[[{]/.test(body) ? tokenize(body, 'json') : [['', body]]) out.push(t); // a spread overflows the stack on big bodies
   }
   return out;
 }
@@ -259,7 +260,8 @@ export function highlight(lines, lang) {
 function preBlock(lines, { lang = '', start = null, cls = '' } = {}) {
   while (lines.length && !lines[lines.length - 1].trim()) lines = lines.slice(0, -1);
   const long = lines.length > COLLAPSE_AFTER;
-  const hl = highlight(lines, lang);
+  let hl = highlight(lines, lang);
+  if (hl && hl.length !== lines.length) hl = null; // never shift lines: fall back to plain text
   const body = lines
     .map((l, k) => {
       const n = start != null ? ` data-n="${start + k}"` : '';
