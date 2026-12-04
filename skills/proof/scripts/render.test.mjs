@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parse, render, compileFeedback, cellLabel, normalizeStatus, assetPath, CELL_TYPES, MERMAID_CDN } from './render.mjs';
+import { parse, render, compileFeedback, cellLabel, normalizeStatus, assetPath, insideAssets, CELL_TYPES, MERMAID_CDN } from './render.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(HERE, 'fixtures/sample');
@@ -89,6 +89,28 @@ test('screenshot and video paths must be relative and under assets/; anything el
     'C0.1: invalid path (must be under assets/): https://evil.example/x.mp4',
     'C0.2: invalid path (must be under assets/): javascript:alert(7)',
   ]);
+});
+
+test('an asset symlinked out of assets/ is refused', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-link-'));
+  fs.mkdirSync(path.join(dir, 'assets'));
+  fs.writeFileSync(path.join(dir, 'secret.png'), 'x');
+  fs.writeFileSync(path.join(dir, 'assets', 'ok.png'), 'x');
+  fs.symlinkSync(path.join(dir, 'secret.png'), path.join(dir, 'assets', 'out.png'));
+  assert.equal(insideAssets(dir, 'assets/ok.png'), true);
+  assert.equal(insideAssets(dir, 'assets/out.png'), false);
+  assert.equal(insideAssets(dir, 'assets/missing.png'), true);
+  const warnings = [];
+  const html = render('::: screenshot assets/out.png\ncap\n:::\n\n::: video assets/out.png\ncap\n:::\n', { baseDir: dir, warn: (w) => warnings.push(w) });
+  assert.equal((html.match(/Invalid path, must be under assets\//g) || []).length, 2);
+  assert.ok(!html.includes('<video') && !html.includes('data:image'), 'symlinked file was used');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('video paths are URL-encoded per segment', () => {
+  const html = render('::: video assets/demo #1.mp4\ncap\n:::\n', { baseDir: os.tmpdir(), warn: () => {} });
+  assert.match(html, /src="assets\/demo%20%231\.mp4"/);
+  assert.ok(!html.includes('src="assets/demo #1.mp4"'));
 });
 
 test('no network references except the optional mermaid CDN', () => {

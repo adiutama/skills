@@ -48,7 +48,7 @@ status: ✅ · source: user · quote: "reparse should fix it, never patch the UI
 
 ## What each cell must hold
 
-- **code**: the file as it is at the stamped commit, only the lines that matter (≤ ~30). Follow it with the test that pins the behavior.
+- **code**: the file as it is in the stamped tree (the working tree when the stamp is `+dirty`), only the lines that matter (≤ ~30). Follow it with the test that pins the behavior.
 - **run**: what you ran, unedited apart from trimming and redaction. For fail-without-change, one cell with both runs, each under a marker line: `--- at base <sha>, test files only ---` and `--- at HEAD <stamp> ---`, where `<stamp>` is the front-matter commit as written (`<sha>+dirty` included). The base run counts only when it fails at the asserted behavior. Output over 30 lines collapses behind "Show all"; keep the lines that prove the claim near the top.
 - **request**: `curl -sS -i --max-time 30`, pretty-printed bodies, headers that matter; secrets `‹redacted›`.
 - **screenshot**: JPEG, about 1280 px wide or the viewport you tested. Images are inlined into the HTML; past 5 MB in total the renderer downscales them.
@@ -57,7 +57,7 @@ status: ✅ · source: user · quote: "reparse should fix it, never patch the UI
 
 ## Renderer
 
-`node scripts/render.mjs <P>/proof.md [--out <file>]` → prints the path it wrote. Exit 1 with a line number on a malformed source (unknown cell type, unclosed cell, duplicate claim number). Warnings on stderr name missing images or videos, and screenshot or video paths that aren't relative paths under `assets/`, by cell id; the page shows them as missing or invalid instead of dropping the cell, and never links an invalid path. Tests: `node --test skills/proof/scripts/*.test.mjs` from the repo root.
+`node scripts/render.mjs <P>/proof.md [--out <file>]` → prints the path it wrote. Exit 1 with a line number on a malformed source (unknown cell type, unclosed cell, duplicate claim number). Warnings on stderr name missing images or videos, and screenshot or video paths that aren't relative paths under `assets/` (or that resolve outside it through a symlink), by cell id; the page shows them as missing or invalid instead of dropping the cell, and never links an invalid path. Tests: `node --test skills/proof/scripts/*.test.mjs` from the repo root.
 
 ## Feedback message
 

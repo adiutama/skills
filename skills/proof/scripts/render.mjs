@@ -167,6 +167,19 @@ export function assetPath(arg) {
   return n.startsWith('assets/') && !n.split('/').includes('..') ? n : null;
 }
 
+// An existing asset must really live inside <baseDir>/assets/ (no symlink out); a missing one passes, to show "not found".
+export function insideAssets(baseDir, rel) {
+  const file = path.resolve(baseDir, rel);
+  if (!fs.existsSync(file)) return true;
+  try {
+    const root = fs.realpathSync(path.resolve(baseDir, 'assets'));
+    return fs.realpathSync(file).startsWith(root + path.sep);
+  } catch { return false; }
+}
+
+// URL-encode each segment so names like "demo #1.mp4" stay one path.
+const urlPath = (rel) => rel.split('/').map(encodeURIComponent).join('/');
+
 // Split fenced blocks out of a cell body: [{lang, lines}] plus the remaining text lines.
 function fences(body) {
   const blocks = [];
@@ -319,7 +332,7 @@ function loadImages(sections, baseDir, warn) {
   const imgs = [];
   for (const s of sections) for (const it of s.items) if (it.type === 'screenshot') {
     const rel = assetPath(it.arg);
-    if (!rel) { warn(`${it.id}: invalid path (must be under assets/): ${it.arg}`); it.invalid = true; continue; }
+    if (!rel || !insideAssets(baseDir, rel)) { warn(`${it.id}: invalid path (must be under assets/): ${it.arg}`); it.invalid = true; continue; }
     const file = path.resolve(baseDir, rel);
     const mime = MIME[path.extname(file).toLowerCase()];
     if (!fs.existsSync(file)) { warn(`${it.id}: image not found: ${it.arg}`); it.missing = true; continue; }
@@ -379,13 +392,13 @@ function renderCell(cell, baseDir, warn) {
     case 'video': {
       argHtml = `<code class="arg">${esc(cell.arg)}</code>`;
       const rel = assetPath(cell.arg);
-      if (!rel) {
+      if (!rel || !insideAssets(baseDir, rel)) {
         warn(`${cell.id}: invalid path (must be under assets/): ${cell.arg}`);
         inner = `<p class="missing">Invalid path, must be under assets/: <code>${esc(cell.arg)}</code></p>`;
         if (text) inner += `<div class="caption">${markdown(text)}</div>`;
         break;
       }
-      const src = esc(rel);
+      const src = esc(urlPath(rel));
       const exists = fs.existsSync(path.resolve(baseDir, rel));
       if (!exists) warn(`${cell.id}: video not found: ${cell.arg}`);
       inner = `<figure><video controls preload="metadata" playsinline src="${src}"><a href="${src}">Open the video</a></video></figure><p class="fallback"><a href="${src}">Open ${esc(path.basename(rel))}</a>${exists ? '' : ' · <span class="missing">file not found at render</span>'}</p>`;
