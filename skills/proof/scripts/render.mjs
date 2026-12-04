@@ -151,11 +151,20 @@ function parseStatusLine(line) {
   return out;
 }
 
+// Only an exact status token counts; anything else (extra words, inherited keys) stays ⚠️.
 export function normalizeStatus(s) {
   const v = String(s ?? '').trim();
-  for (const icon of Object.keys(STATUS)) if (v.startsWith(icon)) return icon === '⚠' ? '⚠️' : icon;
-  const w = STATUS_WORDS[v.toLowerCase()];
-  return w || '⚠️';
+  if (Object.hasOwn(STATUS, v)) return v === '⚠' ? '⚠️' : v;
+  const k = v.toLowerCase();
+  return Object.hasOwn(STATUS_WORDS, k) ? STATUS_WORDS[k] : '⚠️';
+}
+
+// A screenshot or video argument must be a relative path under assets/; returns it normalized, else null.
+export function assetPath(arg) {
+  const v = String(arg ?? '').trim();
+  if (!v || /^[a-z][a-z0-9+.-]*:/i.test(v) || /^[\\/]/.test(v) || v.includes('\\')) return null;
+  const n = path.posix.normalize(v);
+  return n.startsWith('assets/') && !n.split('/').includes('..') ? n : null;
 }
 
 // Split fenced blocks out of a cell body: [{lang, lines}] plus the remaining text lines.
@@ -309,7 +318,9 @@ function shrink(file) {
 function loadImages(sections, baseDir, warn) {
   const imgs = [];
   for (const s of sections) for (const it of s.items) if (it.type === 'screenshot') {
-    const file = path.resolve(baseDir, it.arg);
+    const rel = assetPath(it.arg);
+    if (!rel) { warn(`${it.id}: invalid path (must be under assets/): ${it.arg}`); it.invalid = true; continue; }
+    const file = path.resolve(baseDir, rel);
     const mime = MIME[path.extname(file).toLowerCase()];
     if (!fs.existsSync(file)) { warn(`${it.id}: image not found: ${it.arg}`); it.missing = true; continue; }
     if (!mime) { warn(`${it.id}: not an image type: ${it.arg}`); it.missing = true; continue; }
@@ -358,17 +369,26 @@ function renderCell(cell, baseDir, warn) {
       break;
     case 'screenshot':
       argHtml = `<code class="arg">${esc(cell.arg)}</code>`;
-      inner = cell.missing
+      inner = cell.invalid
+        ? `<p class="missing">Invalid path, must be under assets/: <code>${esc(cell.arg)}</code></p>`
+        : cell.missing
         ? `<p class="missing">Image not found at render: <code>${esc(cell.arg)}</code></p>`
         : `<figure><img src="${cell.dataUri}" alt="${esc(text.split('\n')[0] || cell.arg)}" loading="lazy"></figure>`;
       if (text) inner += `<div class="caption">${markdown(text)}</div>`;
       break;
     case 'video': {
       argHtml = `<code class="arg">${esc(cell.arg)}</code>`;
-      const src = esc(cell.arg);
-      const exists = fs.existsSync(path.resolve(baseDir, cell.arg));
+      const rel = assetPath(cell.arg);
+      if (!rel) {
+        warn(`${cell.id}: invalid path (must be under assets/): ${cell.arg}`);
+        inner = `<p class="missing">Invalid path, must be under assets/: <code>${esc(cell.arg)}</code></p>`;
+        if (text) inner += `<div class="caption">${markdown(text)}</div>`;
+        break;
+      }
+      const src = esc(rel);
+      const exists = fs.existsSync(path.resolve(baseDir, rel));
       if (!exists) warn(`${cell.id}: video not found: ${cell.arg}`);
-      inner = `<figure><video controls preload="metadata" playsinline src="${src}"><a href="${src}">Open the video</a></video></figure><p class="fallback"><a href="${src}">Open ${esc(path.basename(cell.arg))}</a>${exists ? '' : ' · <span class="missing">file not found at render</span>'}</p>`;
+      inner = `<figure><video controls preload="metadata" playsinline src="${src}"><a href="${src}">Open the video</a></video></figure><p class="fallback"><a href="${src}">Open ${esc(path.basename(rel))}</a>${exists ? '' : ' · <span class="missing">file not found at render</span>'}</p>`;
       if (text) inner += `<div class="caption">${markdown(text)}</div>`;
       break;
     }
@@ -437,7 +457,7 @@ export function render(source, { baseDir = '.', warn = () => {} } = {}) {
 ${request}
 <p class="counts"><span class="ok">✅ ${counts['✅']} proven</span> <span class="warn">⚠️ ${counts['⚠️']} not verified</span> <span class="bad">❌ ${counts['❌']} broken</span></p>
 ${summary}
-<div class="general"><label for="general">General note</label><textarea id="general" rows="3" placeholder="Anything about the whole proof"></textarea></div>
+<div class="general"><label for="general">General note</label><textarea id="general" rows="3" placeholder="Anything about the whole proof"></textarea><p class="hint">Comment on any claim or cell, then Copy feedback and paste it into the chat.</p></div>
 </header>
 ${body}
 </main>
@@ -543,6 +563,7 @@ blockquote{margin:8px 0;padding:2px 10px;border-left:3px solid var(--line);color
 .summary a{display:flex;gap:8px;padding:7px 10px;color:var(--fg);text-decoration:none}
 .summary a:hover{background:var(--card)}
 .general label{display:block;font-weight:600;font-size:13px;margin:8px 0 4px}
+.hint{font-size:12px;color:var(--muted);margin:4px 0 0}
 textarea{width:100%;font:inherit;font-size:14px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;resize:vertical}
 textarea:focus{outline:2px solid var(--accent);outline-offset:0}
 .claim,.part{margin:22px 0 0;padding-top:14px;border-top:2px solid var(--line)}

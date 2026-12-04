@@ -23,7 +23,7 @@ The proof for one piece of work lives in `<P>` = `<storage>/<slug>/`: `proof.md`
 ## Rules
 
 - **Private.** Never write a proof into the repo, commit it, attach it to a PR, or post it anywhere. Sharing is not part of this skill.
-- **Real, not staged.** Code cells quote the file at the stamped commit. Run and request cells hold the command you actually ran and its actual output, trimmed but not edited. Screenshots and video show the real app. A failed capture stays in the proof as what happened.
+- **Real, not staged.** Code cells quote the tree you stamped: the commit, or the working tree when the stamp is `+dirty`; tests run on that same tree. Run and request cells hold the command you actually ran and its actual output, trimmed but not edited. Screenshots and video show the real app. A failed capture stays in the proof as what happened.
 - **Honest verdicts.** ✅ proven: the evidence directly shows it · ⚠️ not verified: partial, couldn't run, or inferred only · ❌ broken: the evidence contradicts it. Never drop a claim that failed, and never raise ⚠️ without new evidence.
 - **Mutating requests need a disposable target.** Anything but `GET`, `HEAD`, `OPTIONS` runs without asking only against a `--from` record or targets the user called disposable; otherwise show the request and ask first.
 - **Redact** in request and run cells: `Authorization`, cookies, API keys, and fields named like token, secret, password or key become `‹redacted›`. Never capture a screen showing secrets or real personal data; use test accounts and seeded data.
@@ -46,7 +46,7 @@ The proof for one piece of work lives in `<P>` = `<storage>/<slug>/`: `proof.md`
    | perf | numbers before and after from the same command, as a small table |
 
 5. **Collect evidence** as cells, in the format of [cells.md](references/cells.md).
-   - **Fail without the change** (code lens): add a temporary git worktree at the merge-base, apply only the test files, run the pinning test, remove the worktree; then run it at HEAD. Both runs go in one run cell. When the test can't exist at the base (it needs the new API), say why and mark the claim ⚠️ unless other evidence proves it.
+   - **Fail without the change** (code lens): add a temporary git worktree at the merge-base, apply only the test files, run the pinning test, remove the worktree; then run it on the stamped tree. Both runs go in one run cell, the second marked `--- at HEAD <stamp> ---` with the stamp as written (`<sha>+dirty` included). The base run counts only when it fails at the asserted behavior. A pass at base, or a failure before the assertion (import, setup, compile error), means the test doesn't pin the change: mark the claim ⚠️ unless other evidence proves it. The same holds when the test can't exist at the base (it needs the new API); say why.
    - **Screenshots** with **browser**: perform the steps first, wait until the page settles, save to `<P>/assets/` as JPEG, and look at each image: wrong page, spinner or error → retry once, then keep what happened.
    - Set each claim's verdict from its evidence only, by the rule above.
 6. **Video**, for ui behavior claims only: follow [video.md](references/video.md). Default length ≤ 60 s per claim unless the style file says otherwise. Look at one frame per scene (≤ ~10 per video) and check that each shows what its narration says; fix the script and re-record when one doesn't.
@@ -60,7 +60,7 @@ The proof for one piece of work lives in `<P>` = `<storage>/<slug>/`: `proof.md`
    [proof.html — <title>](<absolute path to proof.html>)
    ```
 
-   Make the link as **open link** says. Comments in the document copy back as one message; tell the user that once, the first time in a conversation: "Comment in the document, then Copy feedback and paste it here."
+   Make the link as **open link** says. The document itself tells the user how to comment and copy feedback back, so the reply needs no hint.
 
 ## Update
 
@@ -68,9 +68,9 @@ Input: a pasted `Feedback on proof` message, or `update` after the work changed.
 
 1. **Sort** each feedback item:
    - **content**: the work, a claim, or its evidence is wrong or missing → fix the work as normal work, or redo or add the evidence.
-   - **presentation**: voice, pace, layout, density, language → append one dated line to the style file (`- <YYYY-MM-DD> <rule>`) and tell the user in one line which rule you saved.
+   - **presentation**: voice, pace, layout, density, language → append one dated line to the style file (`- <YYYY-MM-DD> <rule>`) and list the saved rule in `## Changes since last proof`, not in the reply.
 2. **Keep the old source**: copy `<P>/proof.md` to `<P>/proof-<old commit>.md` (the source only, no HTML), so the folder doesn't grow with renders.
-3. **Rebuild** the same `<slug>` at the new commit through Make steps 2–9, reusing evidence that the change didn't touch only after checking it still holds. Put a section `## Changes since last proof` first: one line per feedback item, by cell id, saying what changed and where to look.
+3. **Rebuild** the same `<slug>` at the new commit through Make steps 1–9, reusing evidence that the change didn't touch only after checking it still holds. Put a section `## Changes since last proof` first: one line per feedback item, by cell id, saying what changed and where to look, and one line per style rule saved. The reply is Make step 9's shape, unchanged.
 
 ## Style
 

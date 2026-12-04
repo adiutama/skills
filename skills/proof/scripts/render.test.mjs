@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parse, render, compileFeedback, cellLabel, normalizeStatus, CELL_TYPES, MERMAID_CDN } from './render.mjs';
+import { parse, render, compileFeedback, cellLabel, normalizeStatus, assetPath, CELL_TYPES, MERMAID_CDN } from './render.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(HERE, 'fixtures/sample');
@@ -43,6 +43,12 @@ test('status accepts icons or words; a missing or odd status is never upgraded',
   assert.equal(normalizeStatus('⚠ partial'), '⚠️');
   assert.equal(normalizeStatus('looks fine'), '⚠️');
   assert.equal(parse('## Claim 1 · no status line\n').claims[0].status, '⚠️');
+  // Only the exact token counts: extra words and inherited object keys stay ⚠️.
+  assert.equal(normalizeStatus('✅ but reproduction failed'), '⚠️');
+  for (const k of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) assert.equal(normalizeStatus(k), '⚠️', k);
+  const { claims } = parse('## Claim 1 · x\nstatus: constructor\n');
+  assert.equal(claims[0].status, '⚠️');
+  assert.match(render('## Claim 1 · x\nstatus: constructor\n', { baseDir: os.tmpdir() }), /⚠️ 1 not verified/);
 });
 
 test('escapes HTML in every piece of user text', () => {
@@ -66,6 +72,25 @@ test('inlines images as data URIs and marks missing files instead of dropping th
   assert.match(missing, /Image not found at render/);
 });
 
+test('screenshot and video paths must be relative and under assets/; anything else renders inert', () => {
+  assert.equal(assetPath('assets/a.mp4'), 'assets/a.mp4');
+  assert.equal(assetPath('./assets/x/../b.jpg'), 'assets/b.jpg');
+  for (const bad of ['https://evil.example/x.mp4', '//evil.example/x.mp4', 'javascript:alert(7)', '/etc/passwd', '../../secret.png', 'assets/../../x.png', 'other/a.mp4', 'assets\\a.mp4', '']) {
+    assert.equal(assetPath(bad), null, bad);
+  }
+  const warnings = [];
+  const html = render('::: video https://evil.example/x.mp4\ncap\n:::\n\n::: video javascript:alert(7)\ncap\n:::\n\n::: screenshot ../../../etc/hosts.png\ncap\n:::\n', { baseDir: FIXTURE, warn: (w) => warnings.push(w) });
+  assert.ok(!html.includes('evil.example/x.mp4"'), 'remote video became a src/href');
+  assert.ok(!/(?:src|href)="(?:https?:|javascript:|\/\/)/i.test(html), 'unsafe src/href');
+  assert.ok(!html.includes('<video'), 'no player for an invalid path');
+  assert.equal((html.match(/Invalid path, must be under assets\//g) || []).length, 3);
+  assert.deepEqual(warnings, [
+    'C0.3: invalid path (must be under assets/): ../../../etc/hosts.png',
+    'C0.1: invalid path (must be under assets/): https://evil.example/x.mp4',
+    'C0.2: invalid path (must be under assets/): javascript:alert(7)',
+  ]);
+});
+
 test('no network references except the optional mermaid CDN', () => {
   const { html } = renderFixture();
   const refs = [...html.matchAll(/(?:src|href)\s*=\s*["']?(?:https?:)?\/\/[^"'\s>]+|url\(\s*["']?(?:https?:)?\/\/[^)]+|import\s*\(\s*['"][^'"]+['"]\s*\)|@import[^;]+/gi)].map((m) => m[0]);
@@ -83,6 +108,8 @@ test('page has summary, counts, cell labels, a comment box per claim and cell, a
   assert.equal((html.match(/class="comment"/g) || []).length, 4 + 11);
   assert.match(html, /Show all 33 lines/);
   assert.match(html, /data-n="42"/);
+  // The how-to-give-feedback hint lives in the page, so the chat reply stays three lines.
+  assert.match(html, /<p class="hint">Comment on any claim or cell, then Copy feedback and paste it into the chat\.<\/p>/);
 });
 
 test('feedback: general note first, then document order, claim comments included', () => {
