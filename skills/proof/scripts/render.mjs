@@ -1,311 +1,93 @@
 #!/usr/bin/env node
-// Render a proof source (proof.md) into one self-contained proof.html.
-// Node 18+, built-ins only. Usage: node render.mjs <dir>/proof.md [--out <file>]
+// Render a proof source (proof.md) into one offline proof.html: markdown-it for prose, Shiki for code, at build time.
+// Setup once: npm install (in this folder). Usage: node render.mjs <dir>/proof.md [--out <file>] [--level min|medium|full]
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const MERMAID_CDN = 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
-export const CELL_TYPES = ['explain', 'code', 'run', 'request', 'screenshot', 'video', 'diagram'];
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+let MarkdownIt, createHighlighter;
+try {
+  ({ default: MarkdownIt } = await import('markdown-it'));
+  ({ createHighlighter } = await import('shiki'));
+} catch {
+  console.error(`render: dependencies missing; run once: (cd ${HERE} && npm install)`);
+  process.exit(1);
+}
+
+export const CELL_TYPES = ['code', 'run', 'request', 'screenshot', 'video', 'diagram'];
+export const PARTS = { plan: 'Plan', claim: 'Claim', result: 'Result', 'not yet shown': 'Not yet shown', changed: 'Changed from the plan' };
+export const LEVELS = ['min', 'medium', 'full'];
 const COLLAPSE_AFTER = 30;
 const IMAGE_BUDGET = 5 * 1024 * 1024;
-const STATUS = { '✅': 'proven', '⚠️': 'not verified', '⚠': 'not verified', '❌': 'broken' };
-const STATUS_WORDS = { proven: '✅', 'not verified': '⚠️', unverified: '⚠️', broken: '❌' };
+const LANGS = ['typescript', 'tsx', 'javascript', 'jsx', 'python', 'go', 'rust', 'java', 'kotlin', 'ruby', 'php', 'shellscript', 'fish', 'sql', 'json', 'jsonc', 'yaml', 'toml', 'css', 'scss', 'html', 'xml', 'http', 'diff', 'docker', 'mermaid', 'markdown', 'graphql', 'swift', 'c', 'cpp', 'csharp', 'vue', 'svelte', 'ini'];
+const THEMES = { light: 'github-light', dark: 'github-dark' };
+const shiki = await createHighlighter({ themes: Object.values(THEMES), langs: LANGS });
+const KNOWN = new Set(shiki.getLoadedLanguages());
 
 export class ProofError extends Error {}
 
-// ---------- escaping and inline Markdown ----------
-
 export function esc(s) {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-function safeHref(url) {
-  const u = url.trim();
-  if (/^(https?:|mailto:|#|\.{0,2}\/|[\w.-]+(\/|$))/i.test(u) && !/^\s*(javascript|data|vbscript):/i.test(u)) return u;
-  return '#';
+// ---------- code ----------
+
+// The Shiki language for a fence tag, or null when it has none ('text' and unknown tags stay plain).
+export function langOf(tag) {
+  const t = String(tag || '').toLowerCase();
+  return t && t !== 'text' && KNOWN.has(t) ? t : null;
 }
-
-export function inline(text) {
-  // Code spans first, so nothing inside them is formatted.
-  return String(text ?? '')
-    .split(/(`[^`]+`)/)
-    .map((part) => {
-      if (/^`[^`]+`$/.test(part)) return `<code>${esc(part.slice(1, -1))}</code>`;
-      let s = esc(part);
-      s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, t, u) => `<a href="${esc(safeHref(u.replace(/&amp;/g, '&')))}">${t}</a>`);
-      s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-      s = s.replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\w)/g, '$1<em>$2</em>');
-      s = s.replace(/(^|[^\w])_([^_\s][^_]*)_(?!\w)/g, '$1<em>$2</em>');
-      return s;
-    })
-    .join('');
-}
-
-// Block Markdown: paragraphs, ### headings, lists, quotes, pipe tables, fenced code.
-export function markdown(src) {
-  const lines = String(src ?? '').replace(/\r\n?/g, '\n').split('\n');
-  const out = [];
-  let i = 0;
-  const para = [];
-  const flush = () => {
-    if (para.length) out.push(`<p>${inline(para.join(' '))}</p>`);
-    para.length = 0;
-  };
-  while (i < lines.length) {
-    const line = lines[i];
-    const fence = line.match(/^(`{3,}|~{3,})\s*([\w+-]*)/);
-    if (fence) {
-      flush();
-      const body = [];
-      i++;
-      while (i < lines.length && !lines[i].startsWith(fence[1])) body.push(lines[i++]);
-      i++;
-      out.push(preBlock(body, { lang: fence[2] }));
-      continue;
-    }
-    if (!line.trim()) { flush(); i++; continue; }
-    const h = line.match(/^(#{1,6})\s+(.*)$/);
-    if (h) { flush(); const n = Math.min(6, h[1].length + 2); out.push(`<h${n}>${inline(h[2])}</h${n}>`); i++; continue; }
-    if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
-      flush();
-      const ordered = /^\s*\d/.test(line);
-      const items = [];
-      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
-        let item = lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, '');
-        i++;
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) item += ' ' + lines[i++].trim();
-        items.push(`<li>${inline(item)}</li>`);
-      }
-      out.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`);
-      continue;
-    }
-    if (/^>\s?/.test(line)) {
-      flush();
-      const q = [];
-      while (i < lines.length && /^>\s?/.test(lines[i])) q.push(lines[i++].replace(/^>\s?/, ''));
-      out.push(`<blockquote>${markdown(q.join('\n'))}</blockquote>`);
-      continue;
-    }
-    if (/^\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
-      flush();
-      const row = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
-      const head = row(line);
-      i += 2;
-      const rows = [];
-      while (i < lines.length && /^\|.*\|\s*$/.test(lines[i])) rows.push(row(lines[i++]));
-      out.push(`<div class="table"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows
-        .map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`)
-        .join('')}</tbody></table></div>`);
-      continue;
-    }
-    para.push(line.trim());
-    i++;
-  }
-  flush();
-  return out.join('\n');
-}
-
-// ---------- syntax highlighting ----------
-// One sticky regex per language scans the whole block, so a multi-line comment or string is one token;
-// tokens are then split per line, each line closing its own spans. Text is escaped once, at output.
-
-const RX = {
-  slash: String.raw`\/\/[^\n]*`,
-  block: String.raw`\/\*[\s\S]*?(?:\*\/|$)`,
-  hash: String.raw`#[^\n]*`,
-  shHash: String.raw`(?<!\S)#[^\n]*`,
-  dq: String.raw`"(?:\\.|[^"\\\n])*"?`,
-  sq: String.raw`'(?:\\.|[^'\\\n])*'?`,
-  bt: String.raw`\x60(?:\\[\s\S]|[^\x60\\])*\x60?`,
-  tdq: String.raw`"""[\s\S]*?(?:"""|$)`,
-  tsq: String.raw`'''[\s\S]*?(?:'''|$)`,
-  num: String.raw`-?\b(?:0[xX][\da-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)(?:[a-zA-Z_%]\w*)?\b%?`,
-  bol: String.raw`(?<=^|\n)[ \t]*`,
-};
-const words = (s) => new Set(s.split(' '));
-const C_KW = 'if else for while do switch case break continue return default try catch finally throw new this super null true false class static';
-const LANGS = {
-  js: { c: [RX.slash, RX.block], s: [RX.bt, RX.dq, RX.sq], caps: true,
-    kw: `${C_KW} const let var function import export from async await typeof instanceof in of undefined void delete yield extends get set as interface type enum implements private public protected readonly declare namespace keyof satisfies abstract`,
-    bi: 'console Math JSON Object Array String Number Boolean Promise Map Set Date Error RegExp Symbol window document process require module string number boolean any unknown never' },
-  py: { c: [RX.hash], s: [String.raw`(?:\b[rRbBfFuU]{1,2})?(?:${RX.tdq}|${RX.tsq}|${RX.dq}|${RX.sq})`], extra: [['f', String.raw`@[\w.]+`]], caps: true,
-    kw: 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield match case self',
-    bi: 'print len range int str float bool list dict set tuple type object isinstance super open enumerate zip map filter sorted any all min max sum' },
-  go: { c: [RX.slash, RX.block], s: [RX.bt, RX.dq, String.raw`'(?:\\.|[^'\\\n])+'`], caps: false,
-    kw: 'break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false iota',
-    bi: 'string int int64 int32 uint byte rune float64 bool error any len cap make append new panic recover copy delete' },
-  rust: { c: [RX.slash, RX.block], s: [RX.dq, String.raw`'(?:\\.|[^'\\\n])'`], extra: [['f', String.raw`[A-Za-z_]\w*!(?=[(\[{])`]], caps: true,
-    kw: 'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while',
-    bi: 'i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str String Vec Option Some None Result Ok Err Box' },
-  jvm: { c: [RX.slash, RX.block], s: [RX.tdq, RX.dq, RX.sq], extra: [['t', String.raw`@\w+`]], caps: true,
-    kw: `${C_KW} abstract assert boolean byte char double enum extends final float implements import instanceof int interface long native package private protected public short synchronized throws transient void volatile var val fun object when is in out companion data sealed open override lateinit by`,
-    bi: 'String Integer Long List Map Set System Object Unit Any' },
-  rb: { c: [RX.hash, String.raw`${RX.bol}=begin[\s\S]*?(?:\n=end[^\n]*|$)`], s: [RX.dq, RX.sq, String.raw`(?<![:\w]):[A-Za-z_]\w*[?!]?`], extra: [['t', String.raw`@@?\w+`]], caps: true,
-    kw: 'alias and begin break case class def defined? do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield require attr_reader attr_accessor puts' },
-  php: { c: [RX.slash, RX.block, RX.hash], s: [RX.dq, RX.sq], extra: [['t', String.raw`\$\w+`], ['k', String.raw`<\?php|\?>`]], caps: true,
-    kw: `${C_KW} function echo foreach as array public private protected namespace use fn match readonly extends implements interface trait abstract final const require include` },
-  sh: { c: [RX.shHash], s: [RX.dq, String.raw`'[^'\n]*'?`], extra: [['t', String.raw`\$(?:\{[^}\n]*\}?|\w+|[@#?$!*-])`]],
-    kw: 'if then else elif fi for while until do done case esac in function return export local set unset source exit',
-    bi: 'echo cd ls cat grep sed awk curl git npm pnpm node test printf read' },
-  sql: { c: [String.raw`--[^\n]*`, RX.block], s: [RX.sq, RX.dq], ci: true,
-    kw: 'select from where and or not insert into values update set delete create table alter drop index on join left right inner outer full cross group by order having limit offset as distinct union all null is in exists between like case when then else end primary key foreign references default begin commit rollback returning with',
-    bi: 'count sum avg min max coalesce now int integer bigint text varchar boolean timestamp numeric serial uuid' },
-  json: { c: [], s: [], extra: [['t', String.raw`${RX.dq}(?=\s*:)`], ['s', RX.dq]], kw: 'true false null' },
-  yaml: { c: [RX.shHash], s: [RX.dq, RX.sq], extra: [['t', String.raw`(?!-\s)[^\s:#'"\[\]{},][^\n:#]*?(?=[ \t]*:(?:[ \t]|\n|$))`], ['f', String.raw`[&*][\w-]+`]], kw: 'true false null yes no on off ~' },
-  toml: { c: [RX.hash], s: [RX.tdq, RX.tsq, RX.dq, RX.sq], extra: [['k', String.raw`${RX.bol}\[\[?[^\]\n]*\]\]?`], ['t', String.raw`[A-Za-z_][\w.\-]*(?=[ \t]*=)`]], kw: 'true false' },
-  css: { c: [RX.block], s: [RX.dq, RX.sq], extra: [['k', String.raw`@[\w-]+|!important`], ['n', String.raw`#[\da-fA-F]{3,8}\b`], ['t', String.raw`-{0,2}[a-zA-Z][\w-]*(?=\s*:[^{};\n]*[;}\n])`]], kw: '' },
-  html: { c: [String.raw`<!--[\s\S]*?(?:-->|$)`], s: [RX.dq, RX.sq], extra: [['k', String.raw`<[!?]?\/?[A-Za-z][\w:.-]*|\/?>|\?>`], ['t', String.raw`[A-Za-z_:][\w:.-]*(?==)`], ['n', String.raw`&#?\w+;`]], kw: '', plainWords: true },
-  dockerfile: { c: [String.raw`${RX.bol}#[^\n]*`], s: [RX.dq, RX.sq], extra: [['k', String.raw`${RX.bol}(?:FROM|RUN|CMD|LABEL|EXPOSE|ENV|ADD|COPY|ENTRYPOINT|VOLUME|USER|WORKDIR|ARG|ONBUILD|STOPSIGNAL|HEALTHCHECK|SHELL|AS)\b`], ['t', String.raw`\$\{?\w+\}?`]], kw: '', plainWords: true },
-};
-const ALIAS = { ts: 'js', tsx: 'js', jsx: 'js', mjs: 'js', cjs: 'js', mts: 'js', cts: 'js', typescript: 'js', javascript: 'js', python: 'py', golang: 'go', rs: 'rust',
-  java: 'jvm', kotlin: 'jvm', kt: 'jvm', kts: 'jvm', ruby: 'rb', bash: 'sh', zsh: 'sh', fish: 'sh', shell: 'sh', yml: 'yaml', htm: 'html', xml: 'html', svg: 'html', patch: 'diff', docker: 'dockerfile' };
 
 // A fence tag for a code cell without one, from its path (`src/a.ts:4-9` → ts); '' when unknown.
 export function tagOf(file) {
   const p = String(file || '').replace(/:[\d-]*$/, '');
-  const t = /(^|\/)dockerfile$/i.test(p) ? 'dockerfile' : path.extname(p).slice(1).toLowerCase();
+  if (/(^|\/)dockerfile$/i.test(p)) return 'docker';
+  const t = path.extname(p).slice(1).toLowerCase();
   return langOf(t) ? t : '';
 }
 
-// The highlighter's language for a fence tag; null when it has none.
-export function langOf(tag) {
-  let l = String(tag || '').toLowerCase();
-  l = ALIAS[l] || l;
-  return LANGS[l] || l === 'diff' || l === 'http' ? l : null;
-}
-
-const compiled = {};
-function scanner(l) {
-  if (compiled[l]) return compiled[l];
-  const spec = LANGS[l];
-  const rules = [...spec.c.map((r) => ['c', r]), ...(spec.extra || []), ...spec.s.map((r) => ['s', r]), ['n', RX.num], ['w', String.raw`[A-Za-z_$][\w$]*`], ['p', String.raw`[^\w\s]`], ['', String.raw`[\s\S]`]];
-  return (compiled[l] = { rules, re: new RegExp(rules.map(([, r]) => `(${r})`).join('|'), 'y'), kw: words(spec.kw), bi: words(spec.bi || ''), spec });
-}
-
-function tokenize(text, l) {
-  const { rules, re, kw, bi, spec } = scanner(l);
-  const out = [];
-  re.lastIndex = 0;
-  let m;
-  while (re.lastIndex < text.length && (m = re.exec(text))) {
-    let k = 1;
-    while (m[k] === undefined) k++;
-    let cls = rules[k - 1][0];
-    if (cls === 'w') {
-      const w = spec.ci ? m[0].toLowerCase() : m[0];
-      cls = spec.plainWords ? '' : kw.has(w) ? 'k' : bi.has(w) ? 't' : /^\s*\(/.test(text.slice(re.lastIndex, re.lastIndex + 40)) ? 'f' : spec.caps && /^[A-Z]\w*[a-z]\w*$/.test(m[0]) ? 't' : '';
-    }
-    if (spec.plainWords && cls === 'p') cls = '';
-    out.push([cls, m[0]]);
-  }
-  return out;
-}
-
-function httpTokens(lines) {
-  const blank = lines.findIndex((x) => !x.trim());
-  const head = blank < 0 ? lines : lines.slice(0, blank);
-  const out = [];
-  head.forEach((line, k) => {
-    if (k) out.push(['', '\n']);
-    const m = k === 0 ? line.match(/^(HTTP\/[\d.]+)(\s+)(\d{3})(.*)$/) || line.match(/^([A-Z]+)(\s+)(\S+)(.*)$/) : line.match(/^([\w-]+)(:)(.*)$/);
-    if (!m) return out.push(['', line]);
-    if (k) out.push(['t', m[1]], ['p', m[2]], ['', m[3]]);
-    else if (m[1].startsWith('HTTP/')) out.push(['t', m[1]], ['', m[2]], ['n', m[3]], ['', m[4]]);
-    else out.push(['k', m[1]], ['', m[2]], ['s', m[3]], ['', m[4]]);
-  });
-  if (blank >= 0) {
-    const body = lines.slice(blank).join('\n');
-    if (head.length) out.push(['', '\n']); // separates the last header from the body; none when the fence starts blank
-    for (const t of /^\s*[[{]/.test(body) ? tokenize(body, 'json') : [['', body]]) out.push(t); // a spread overflows the stack on big bodies
-  }
-  return out;
-}
-
-// Highlighted lines as [{html, cls}] for a known language, else null.
-export function highlight(lines, lang) {
-  const l = langOf(lang);
-  if (!l) return null;
-  if (l === 'diff') {
-    return lines.map((x) => {
-      const head = /^(diff |index |\+\+\+ |--- |\+\+\+$|---$)/.test(x);
-      const cls = head ? '' : x[0] === '+' ? 'add' : x[0] === '-' ? 'del' : '';
-      const tok = head ? 'c' : x.startsWith('@@') ? 'k' : '';
-      return { cls, html: tok ? `<span class="t${tok}">${esc(x)}</span>` : esc(x) };
-    });
-  }
-  const tokens = l === 'http' ? httpTokens(lines) : tokenize(lines.join('\n'), l);
-  const out = [[]];
-  for (const [cls, text] of tokens) {
-    text.split('\n').forEach((part, k) => {
-      if (k) out.push([]);
-      if (!part) return;
-      const line = out[out.length - 1];
-      const last = line[line.length - 1];
-      if (last && last[0] === cls) last[1] += part;
-      else line.push([cls, part]);
-    });
-  }
-  return out.map((line) => ({ cls: '', html: line.map(([c, t]) => (c ? `<span class="t${c}">${esc(t)}</span>` : esc(t))).join('') }));
-}
-
-// A <pre> whose lines wrap, optionally numbered from `start`, collapsed after COLLAPSE_AFTER lines.
-function preBlock(lines, { lang = '', start = null, cls = '' } = {}) {
-  while (lines.length && !lines[lines.length - 1].trim()) lines = lines.slice(0, -1);
+// A <pre> for code or output: highlighted when the language is known, wrapped lines, optional line numbers
+// from `start`, collapsed after COLLAPSE_AFTER lines. Never adds or drops a line.
+export function codeBlock(text, { lang = '', start = null, cls = '' } = {}) {
+  const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
+  while (lines.length > 1 && !lines[lines.length - 1].trim()) lines.pop();
   const long = lines.length > COLLAPSE_AFTER;
-  let hl = highlight(lines, lang);
-  if (hl && hl.length !== lines.length) hl = null; // never shift lines: fall back to plain text
-  const body = lines
-    .map((l, k) => {
-      const n = start != null ? ` data-n="${start + k}"` : '';
-      const more = long && k >= COLLAPSE_AFTER ? ' more' : '';
-      const add = hl?.[k].cls ? ` ${hl[k].cls}` : '';
-      return `<span class="l${add}${more}"${n}>${(hl ? hl[k].html : esc(l)) || ' '}</span>`;
-    })
-    .join('');
-  const pre = `<pre class="${[cls, start != null ? 'numbered' : '', long ? 'collapsed' : ''].filter(Boolean).join(' ')}"${lang ? ` data-lang="${esc(lang)}"` : ''}>${body}</pre>`;
-  return long ? `<div class="long">${pre}<button type="button" class="showall" data-total="${lines.length}">Show all ${lines.length} lines</button></div>` : pre;
+  const l = langOf(lang);
+  const diff = l === 'diff';
+  const html = shiki.codeToHtml(lines.join('\n'), {
+    lang: l || 'text',
+    themes: THEMES,
+    defaultColor: false,
+    tokenizeMaxLineLength: 4000, // a huge line (a minified body) stays plain instead of stalling
+    transformers: [{
+      pre(node) {
+        node.properties.class = ['shiki', 'code', cls, start != null && 'numbered', long && 'collapsed'].filter(Boolean).join(' ');
+        delete node.properties.style;
+        delete node.properties.tabindex;
+        if (lang) node.properties['data-lang'] = String(lang);
+      },
+      code(node) {
+        node.children = node.children.filter((c) => !(c.type === 'text' && c.value === '\n'));
+        if (start != null) node.properties.style = `counter-reset:ln ${start - 1}`;
+      },
+      line(node, n) {
+        const src = lines[n - 1] ?? '';
+        const add = [];
+        if (diff && !/^(\+\+\+|---)( |$)/.test(src)) add.push(src[0] === '+' ? 'add' : src[0] === '-' ? 'del' : '');
+        if (long && n > COLLAPSE_AFTER) add.push('more');
+        for (const c of add) if (c) this.addClassToHast(node, c);
+      },
+    }],
+  });
+  return long ? `<div class="long">${html}<button type="button" class="showall" data-total="${lines.length}">Show all ${lines.length} lines</button></div>` : html;
 }
 
-// ---------- parsing ----------
+// ---------- assets ----------
 
-function frontMatter(lines) {
-  const meta = {};
-  if (lines[0]?.trim() !== '---') return { meta, rest: 0 };
-  let i = 1;
-  for (; i < lines.length && lines[i].trim() !== '---'; i++) {
-    const m = lines[i].match(/^([\w-]+)\s*:\s*(.*)$/);
-    if (m) meta[m[1]] = m[2].trim().replace(/^(["'])(.*)\1$/, '$2');
-  }
-  if (i >= lines.length) throw new ProofError('front matter: no closing ---');
-  return { meta, rest: i + 1 };
-}
-
-function parseStatusLine(line) {
-  const out = {};
-  for (const part of line.split(/\s+·\s+/)) {
-    const m = part.match(/^\s*(status|source|quote)\s*:\s*(.*)$/i);
-    if (m) out[m[1].toLowerCase()] = m[2].trim();
-  }
-  return out;
-}
-
-// Only an exact status token counts; anything else (extra words, inherited keys) stays ⚠️.
-export function normalizeStatus(s) {
-  const v = String(s ?? '').trim();
-  if (Object.hasOwn(STATUS, v)) return v === '⚠' ? '⚠️' : v;
-  const k = v.toLowerCase();
-  return Object.hasOwn(STATUS_WORDS, k) ? STATUS_WORDS[k] : '⚠️';
-}
-
-// A screenshot or video argument must be a relative path under assets/; returns it normalized, else null.
+// A screenshot, video or image path must be a relative path under assets/; returns it normalized, else null.
 export function assetPath(arg) {
   const v = String(arg ?? '').trim();
   if (!v || /^[a-z][a-z0-9+.-]*:/i.test(v) || /^[\\/]/.test(v) || v.includes('\\')) return null;
@@ -326,119 +108,211 @@ export function insideAssets(baseDir, rel) {
 // URL-encode each segment so names like "demo #1.mp4" stay one path.
 const urlPath = (rel) => rel.split('/').map(encodeURIComponent).join('/');
 
-// Split fenced blocks out of a cell body: [{lang, lines}] plus the remaining text lines.
-function fences(body) {
+const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
+
+function shrink(file) {
+  // Downscale to a JPEG ≤1400px wide with whatever tool exists; null when none does.
+  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'proof-')), 'img.jpg');
+  const tries = [
+    ['ffmpeg', ['-v', 'error', '-y', '-i', file, '-vf', "scale='min(1400,iw)':-2", '-q:v', '5', out]],
+    ['sips', ['-Z', '1400', '-s', 'format', 'jpeg', '-s', 'formatOptions', '70', file, '--out', out]],
+  ];
+  for (const [cmd, args] of tries) {
+    const r = spawnSync(cmd, args, { stdio: 'ignore' });
+    if (r.status === 0 && fs.existsSync(out)) return fs.readFileSync(out);
+  }
+  return null;
+}
+
+// Every image the page shows (screenshot cells and Markdown images) → { arg: {uri} | {problem} }, inlined within the budget.
+function loadImages(refs, baseDir, warn) {
+  const map = {};
+  const imgs = [];
+  for (const { arg, line } of refs) {
+    if (map[arg]) continue;
+    const rel = assetPath(arg);
+    if (!rel || !insideAssets(baseDir, rel)) { warn(`line ${line}: invalid path (must be under assets/): ${arg}`); map[arg] = { problem: 'invalid' }; continue; }
+    const file = path.resolve(baseDir, rel);
+    const mime = MIME[path.extname(file).toLowerCase()];
+    if (!fs.existsSync(file)) { warn(`line ${line}: image not found: ${arg}`); map[arg] = { problem: 'missing' }; continue; }
+    if (!mime) { warn(`line ${line}: not an image type: ${arg}`); map[arg] = { problem: 'missing' }; continue; }
+    map[arg] = { file, mime, data: fs.readFileSync(file) };
+    imgs.push(map[arg]);
+  }
+  let total = imgs.reduce((n, x) => n + x.data.length, 0);
+  if (total > IMAGE_BUDGET) {
+    for (const x of [...imgs].sort((a, b) => b.data.length - a.data.length)) {
+      if (total <= IMAGE_BUDGET || x.mime === 'image/svg+xml') continue;
+      const small = shrink(x.file);
+      if (small && small.length < x.data.length) { total -= x.data.length - small.length; x.data = small; x.mime = 'image/jpeg'; }
+    }
+    if (total > IMAGE_BUDGET) warn(`images total ${(total / 1048576).toFixed(1)} MB after downscaling (budget 5 MB)`);
+  }
+  for (const x of imgs) x.uri = `data:${x.mime};base64,${x.data.toString('base64')}`;
+  return map;
+}
+
+function imageHtml(img, arg, alt) {
+  if (img?.uri) return `<img src="${img.uri}" alt="${esc(alt)}" loading="lazy">`;
+  return img?.problem === 'invalid'
+    ? `<p class="missing">Invalid path, must be under assets/: <code>${esc(arg)}</code></p>`
+    : `<p class="missing">Image not found at render: <code>${esc(arg)}</code></p>`;
+}
+
+// ---------- prose ----------
+
+function markdown(images) {
+  const md = new MarkdownIt({ html: false, linkify: false, typographer: false, highlight: (str, lang) => codeBlock(str, { lang }) });
+  // Markdown images follow the asset rules too: inlined from assets/, never fetched.
+  md.renderer.rules.image = (tokens, idx) => {
+    const t = tokens[idx];
+    const arg = t.attrGet('src') || '';
+    return imageHtml(images[arg] || { problem: 'invalid' }, arg, t.content);
+  };
+  const table = md.renderer.rules.table_open || ((tokens, idx, opts, env, self) => self.renderToken(tokens, idx, opts));
+  md.renderer.rules.table_open = (...a) => `<div class="table">${table(...a)}`;
+  md.renderer.rules.table_close = () => '</table></div>';
+  return md;
+}
+
+// ---------- parsing ----------
+
+function frontMatter(lines) {
+  const meta = {};
+  if (lines[0]?.trim() !== '---') return { meta, rest: 0 };
+  let i = 1;
+  for (; i < lines.length && lines[i].trim() !== '---'; i++) {
+    const m = lines[i].match(/^([\w-]+)\s*:\s*(.*)$/);
+    if (m) meta[m[1].toLowerCase()] = m[2].trim().replace(/^(["'])(.*)\1$/, '$2');
+  }
+  if (i >= lines.length) throw new ProofError('front matter: no closing ---');
+  return { meta, rest: i + 1 };
+}
+
+const fenceOf = (line) => line.match(/^\s{0,3}(`{3,}|~{3,})/)?.[1];
+
+// Split a cell body into its fenced blocks and the text around them.
+export function fences(body) {
   const blocks = [];
   const text = [];
   for (let i = 0; i < body.length; i++) {
-    const f = body[i].match(/^(`{3,}|~{3,})\s*([\w+-]*)/);
+    const f = body[i].match(/^\s{0,3}(`{3,}|~{3,})\s*([\w+-]*)/);
     if (!f) { text.push(body[i]); continue; }
     const lines = [];
     i++;
-    while (i < body.length && !body[i].startsWith(f[1])) lines.push(body[i++]);
+    while (i < body.length && !body[i].trimStart().startsWith(f[1])) lines.push(body[i++]);
     blocks.push({ lang: f[2], lines });
   }
   return { blocks, text: text.join('\n').trim() };
 }
 
+// proof.md → { meta, preface, abstract, since, chapters[] }. Throws ProofError with a line number on a malformed source.
 export function parse(source) {
   const lines = String(source).replace(/\r\n?/g, '\n').split('\n');
   const { meta, rest } = frontMatter(lines);
-  const sections = [];
-  let current = { kind: 'intro', title: '', items: [] };
-  sections.push(current);
-  let loose = [];
-  const flushLoose = () => {
-    const t = loose.join('\n').trim();
-    if (t) current.items.push({ type: 'explain', arg: '', body: loose.slice(), loose: true });
-    loose = [];
+  const doc = { meta, preface: [], abstract: null, since: null, chapters: [] };
+  let target = doc.preface;
+  let chapter = null;
+  let item = null;
+  let found = false;
+  let md = [];
+  let mdLine = 0;
+  const flush = () => {
+    if (md.join('\n').trim()) target.push({ kind: 'md', text: md.join('\n'), line: mdLine });
+    md = [];
   };
+  const fail = (i, msg) => { throw new ProofError(`line ${i + 1}: ${msg}`); };
+  let fence = null;
   for (let i = rest; i < lines.length; i++) {
     const line = lines[i];
-    const claim = line.match(/^##\s+Claim\s+(\d+)\s*[·:.\-—]\s*(.+)$/i);
-    const heading = !claim && line.match(/^##\s+(.+)$/);
-    if (claim || heading) {
-      flushLoose();
-      if (claim) {
-        current = { kind: 'claim', n: Number(claim[1]), title: claim[2].trim(), items: [] };
-        let j = i + 1;
-        while (j < lines.length && !lines[j].trim()) j++;
-        if (/^\s*status\s*:/i.test(lines[j] ?? '')) {
-          const st = parseStatusLine(lines[j]);
-          current.status = normalizeStatus(st.status);
-          current.source = st.source || 'inferred';
-          if (st.quote) current.quote = st.quote.replace(/^(["“])(.*)(["”])$/, '$2');
-          i = j;
-        } else {
-          current.status = '⚠️';
-          current.source = 'inferred';
-        }
-      } else {
-        current = { kind: 'section', title: heading[1].trim(), items: [] };
-      }
-      sections.push(current);
+    if (fence) {
+      if (fenceOf(line) && line.trimStart().startsWith(fence)) fence = null;
+      md.push(line);
       continue;
     }
+    if (fenceOf(line)) { if (!md.length) mdLine = i + 1; fence = fenceOf(line); md.push(line); continue; }
     const open = line.match(/^:::\s*(\w+)\s*(.*)$/);
     if (open) {
-      flushLoose();
+      flush();
       const type = open[1].toLowerCase();
-      if (!CELL_TYPES.includes(type)) throw new ProofError(`line ${i + 1}: unknown cell type "${open[1]}" (use ${CELL_TYPES.join(', ')})`);
+      if (!CELL_TYPES.includes(type)) fail(i, `unknown cell type "${open[1]}" (use ${CELL_TYPES.join(', ')})`);
       const body = [];
       let inFence = null;
       let j = i + 1;
       for (; j < lines.length; j++) {
-        const f = lines[j].match(/^(`{3,}|~{3,})/);
-        if (inFence) { if (f && lines[j].startsWith(inFence)) inFence = null; }
-        else if (f) inFence = f[1];
+        const f = fenceOf(lines[j]);
+        if (inFence) { if (f && lines[j].trimStart().startsWith(inFence)) inFence = null; }
+        else if (f) inFence = f;
         else if (/^:::\s*$/.test(lines[j])) break;
         body.push(lines[j]);
       }
-      if (j >= lines.length) throw new ProofError(`line ${i + 1}: cell "${type}" has no closing :::`);
-      current.items.push({ type, arg: open[2].trim(), body, line: i + 1 });
+      if (j >= lines.length) fail(i, `cell "${type}" has no closing :::`);
+      target.push({ kind: 'cell', type, arg: open[2].trim(), body, line: i + 1 });
       i = j;
       continue;
     }
-    loose.push(line);
-  }
-  flushLoose();
-
-  // Ids: claim N → C<N>.<k>; everything outside claims counts as claim 0.
-  const counters = {};
-  for (const s of sections) {
-    const key = s.kind === 'claim' ? s.n : 0;
-    for (const it of s.items) {
-      counters[key] = (counters[key] || 0) + 1;
-      it.id = `C${key}.${counters[key]}`;
+    const h = line.match(/^(#{1,4})\s+(.+?)\s*#*\s*$/);
+    if (!h) { if (!md.length) mdLine = i + 1; md.push(line); continue; }
+    flush();
+    const [level, title] = [h[1].length, h[2]];
+    if (level === 1) continue; // "# Index" and the like: the renderer builds the index
+    if (level === 2) {
+      item = null;
+      found = false;
+      const ch = title.match(/^(\d+)\.\s+(.+)$/);
+      if (/^abstract$/i.test(title)) { chapter = null; doc.abstract = []; target = doc.abstract; continue; }
+      if (/^since your feedback$/i.test(title)) { chapter = null; doc.since = []; target = doc.since; continue; }
+      if (!ch) fail(i, `unknown section "## ${title}" (use "## Abstract", "## Since your feedback" or "## <n>. <chapter title>")`);
+      const n = Number(ch[1]);
+      if (doc.chapters.some((c) => c.n === n)) fail(i, `chapter ${n} appears twice`);
+      chapter = { n, title: ch[2], meta: {}, intro: [], screens: [], items: [], found: [], limits: [], line: i + 1 };
+      doc.chapters.push(chapter);
+      target = chapter.intro;
+      // key: value lines right under the chapter heading
+      let j = i + 1;
+      while (j < lines.length && !lines[j].trim()) j++;
+      while (j < lines.length) {
+        const m = lines[j].match(/^(covers|minutes|at)\s*:\s*(.+)$/i);
+        if (!m) break;
+        chapter.meta[m[1].toLowerCase()] = m[2].trim();
+        i = j++;
+      }
+      continue;
     }
+    if (!chapter) fail(i, `"${h[1]} ${title}" outside a chapter`);
+    if (level === 3) {
+      item = null;
+      const it = title.match(/^(\d+)\.(\d+)\s+(.+)$/);
+      if (/^screens$/i.test(title)) { target = chapter.screens; continue; }
+      if (/^limits (&|and) gaps$/i.test(title)) { target = chapter.limits; continue; }
+      if (/^found by the checker$/i.test(title)) { found = true; target = chapter.found; continue; }
+      if (!it) fail(i, `unknown heading "### ${title}" (use "### Screens", "### <n>.<k> <item>", "### Found by the checker" or "### Limits & gaps")`);
+      if (Number(it[1]) !== chapter.n) fail(i, `item ${it[1]}.${it[2]} sits in chapter ${chapter.n}`);
+      const id = `${it[1]}.${it[2]}`;
+      if (doc.chapters.some((c) => c.items.some((x) => x.id === id))) fail(i, `item ${id} appears twice`);
+      item = { id, title: it[3], found, intro: [], parts: [], line: i + 1 };
+      chapter.items.push(item);
+      target = item.intro;
+      continue;
+    }
+    // level 4: a part of an item
+    if (!item) fail(i, `"#### ${title}" outside an item`);
+    const key = title.replace(/:$/, '').trim().toLowerCase();
+    if (!PARTS[key]) fail(i, `unknown part "#### ${title}" (use ${Object.values(PARTS).slice(0, 4).join(', ')} or changed:)`);
+    const part = { key, blocks: [] };
+    item.parts.push(part);
+    target = part.blocks;
   }
-  const claims = sections.filter((s) => s.kind === 'claim');
-  const seen = new Set();
-  for (const c of claims) {
-    if (seen.has(c.n)) throw new ProofError(`claim ${c.n} appears twice`);
-    seen.add(c.n);
-  }
-  return { meta, sections, claims };
+  flush();
+  if (fence) throw new ProofError('a code fence is never closed');
+  return doc;
 }
 
-// ---------- labels used in the feedback message ----------
+// ---------- feedback ----------
 
 function clip(s, n = 60) {
   const t = String(s).replace(/\s+/g, ' ').trim();
   return t.length > n ? t.slice(0, n - 1) + '…' : t;
-}
-
-export function cellLabel(cell) {
-  const { blocks, text } = fences(cell.body);
-  switch (cell.type) {
-    case 'code': return `code · \`${cell.arg}\``;
-    case 'run': return `run · \`${clip(cell.arg)}\``;
-    case 'request': return `request · ${clip(cell.arg)}`;
-    case 'screenshot':
-    case 'video': return `${cell.type} · ${clip(text.split('\n')[0] || path.basename(cell.arg))}`;
-    case 'diagram': return `diagram${blocks[0]?.lang ? ` · ${blocks[0].lang}` : ''}`;
-    default: return cell.loose ? 'text' : 'explain';
-  }
 }
 
 // Pure: also injected into the page, so the message format has one source.
@@ -456,148 +330,165 @@ export function compileFeedback(proof, commit, general, items) {
   return out.join('\n') + '\n';
 }
 
-// ---------- images ----------
-
-const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
-
-function shrink(file) {
-  // Downscale to a JPEG ≤1400px wide with whatever tool exists; null when none does.
-  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'proof-')), 'img.jpg');
-  const tries = [
-    ['ffmpeg', ['-v', 'error', '-y', '-i', file, '-vf', "scale='min(1400,iw)':-2", '-q:v', '5', out]],
-    ['sips', ['-Z', '1400', '-s', 'format', 'jpeg', '-s', 'formatOptions', '70', file, '--out', out]],
-  ];
-  for (const [cmd, args] of tries) {
-    const r = spawnSync(cmd, args, { stdio: 'ignore' });
-    if (r.status === 0 && fs.existsSync(out)) return fs.readFileSync(out);
-  }
-  return null;
-}
-
-function loadImages(sections, baseDir, warn) {
-  const imgs = [];
-  for (const s of sections) for (const it of s.items) if (it.type === 'screenshot') {
-    const rel = assetPath(it.arg);
-    if (!rel || !insideAssets(baseDir, rel)) { warn(`${it.id}: invalid path (must be under assets/): ${it.arg}`); it.invalid = true; continue; }
-    const file = path.resolve(baseDir, rel);
-    const mime = MIME[path.extname(file).toLowerCase()];
-    if (!fs.existsSync(file)) { warn(`${it.id}: image not found: ${it.arg}`); it.missing = true; continue; }
-    if (!mime) { warn(`${it.id}: not an image type: ${it.arg}`); it.missing = true; continue; }
-    imgs.push({ it, file, mime, data: fs.readFileSync(file) });
-  }
-  let total = imgs.reduce((n, x) => n + x.data.length, 0);
-  if (total > IMAGE_BUDGET) {
-    for (const x of [...imgs].sort((a, b) => b.data.length - a.data.length)) {
-      if (total <= IMAGE_BUDGET || x.mime === 'image/svg+xml') continue;
-      const small = shrink(x.file);
-      if (small && small.length < x.data.length) { total -= x.data.length - small.length; x.data = small; x.mime = 'image/jpeg'; }
-    }
-    if (total > IMAGE_BUDGET) warn(`images total ${(total / 1048576).toFixed(1)} MB after downscaling (budget 5 MB)`);
-  }
-  for (const x of imgs) x.it.dataUri = `data:${x.mime};base64,${x.data.toString('base64')}`;
+function commentBox(id, label) {
+  return `<div class="comment" data-id="${esc(id)}" data-label="${esc(label)}"><button type="button" class="ctoggle" aria-expanded="false">Comment on ${esc(id)}</button><textarea rows="3" placeholder="Comment on ${esc(id)}" hidden></textarea></div>`;
 }
 
 // ---------- HTML ----------
 
-function commentBox(id, label) {
-  return `<div class="comment" data-id="${esc(id)}" data-label="${esc(label)}"><button type="button" class="ctoggle" aria-expanded="false">Comment</button><textarea rows="3" placeholder="Comment on ${esc(id)}" hidden></textarea></div>`;
-}
+const seconds = (at) => {
+  const p = String(at || '').trim().split(':').map(Number);
+  return p.length && p.every((x) => Number.isFinite(x)) ? p.reduce((s, x) => s * 60 + x, 0) : null;
+};
 
-function renderCell(cell, baseDir, warn) {
+function renderCell(cell, ctx) {
   const { blocks, text } = fences(cell.body);
-  const label = cellLabel(cell);
-  let inner = '';
-  let argHtml = '';
+  const caption = text ? `<div class="caption">${ctx.md.render(text)}</div>` : '';
+  const box = (label, inner) => `<figure class="cell ${cell.type}"><figcaption class="label">${label}</figcaption>${inner}</figure>`;
   switch (cell.type) {
-    case 'explain':
-      inner = markdown(cell.body.join('\n'));
-      break;
     case 'code': {
-      argHtml = `<code class="arg">${esc(cell.arg)}</code>`;
       const start = Number((cell.arg.match(/:(\d+)/) || [])[1]) || null;
-      inner = (text ? markdown(text) : '') + blocks.map((b) => preBlock(b.lines, { lang: b.lang || tagOf(cell.arg), start })).join('');
-      break;
+      return box(`<code>${esc(cell.arg)}</code>`, (text ? ctx.md.render(text) : '') + blocks.map((b) => codeBlock(b.lines.join('\n'), { lang: b.lang || tagOf(cell.arg), start })).join(''));
     }
     case 'run':
-      argHtml = `<code class="arg">$ ${esc(cell.arg)}</code>`;
-      inner = (text ? markdown(text) : '') + blocks.map((b) => preBlock(b.lines, { lang: b.lang, cls: 'out' })).join('');
-      break;
+      return box(`<code>$ ${esc(cell.arg)}</code>`, (text ? ctx.md.render(text) : '') + blocks.map((b) => codeBlock(b.lines.join('\n'), { lang: b.lang, cls: 'out' })).join(''));
     case 'request':
-      argHtml = `<span class="arg">${esc(cell.arg)}</span>`;
-      inner = (text ? markdown(text) : '') + blocks.map((b) => preBlock(b.lines, { lang: b.lang })).join('');
-      break;
+      return box(esc(cell.arg), (text ? ctx.md.render(text) : '') + blocks.map((b) => codeBlock(b.lines.join('\n'), { lang: b.lang || 'http' })).join(''));
     case 'screenshot':
-      argHtml = `<code class="arg">${esc(cell.arg)}</code>`;
-      inner = cell.invalid
-        ? `<p class="missing">Invalid path, must be under assets/: <code>${esc(cell.arg)}</code></p>`
-        : cell.missing
-        ? `<p class="missing">Image not found at render: <code>${esc(cell.arg)}</code></p>`
-        : `<figure><img src="${cell.dataUri}" alt="${esc(text.split('\n')[0] || cell.arg)}" loading="lazy"></figure>`;
-      if (text) inner += `<div class="caption">${markdown(text)}</div>`;
-      break;
+      return `<figure class="shot">${imageHtml(ctx.images[cell.arg], cell.arg, text.split('\n')[0] || cell.arg)}${caption}</figure>`;
     case 'video': {
-      argHtml = `<code class="arg">${esc(cell.arg)}</code>`;
       const rel = assetPath(cell.arg);
-      if (!rel || !insideAssets(baseDir, rel)) {
-        warn(`${cell.id}: invalid path (must be under assets/): ${cell.arg}`);
-        inner = `<p class="missing">Invalid path, must be under assets/: <code>${esc(cell.arg)}</code></p>`;
-        if (text) inner += `<div class="caption">${markdown(text)}</div>`;
-        break;
+      if (!rel || !insideAssets(ctx.baseDir, rel)) {
+        ctx.warn(`line ${cell.line}: invalid path (must be under assets/): ${cell.arg}`);
+        return `<figure class="shot"><p class="missing">Invalid path, must be under assets/: <code>${esc(cell.arg)}</code></p>${caption}</figure>`;
       }
-      const src = esc(urlPath(rel));
-      const exists = fs.existsSync(path.resolve(baseDir, rel));
-      if (!exists) warn(`${cell.id}: video not found: ${cell.arg}`);
-      inner = `<figure><video controls preload="metadata" playsinline src="${src}"><a href="${src}">Open the video</a></video></figure><p class="fallback"><a href="${src}">Open ${esc(path.basename(rel))}</a>${exists ? '' : ' · <span class="missing">file not found at render</span>'}</p>`;
-      if (text) inner += `<div class="caption">${markdown(text)}</div>`;
-      break;
+      return `<figure class="shot">${videoHtml(rel, ctx)}${caption}</figure>`;
     }
-    case 'diagram':
-      inner = blocks.map((b) => {
-        if (b.lang === 'mermaid') return `<div class="mermaid-wrap"><pre class="mermaid">${esc(b.lines.join('\n'))}</pre></div>`;
-        if (b.lang === 'svg') return `<figure><img src="data:image/svg+xml;base64,${Buffer.from(b.lines.join('\n')).toString('base64')}" alt="diagram"></figure>`;
-        return preBlock(b.lines, { lang: b.lang });
+    case 'diagram': {
+      const inner = blocks.map((b) => {
+        if (b.lang === 'svg') return `<img src="data:image/svg+xml;base64,${Buffer.from(b.lines.join('\n')).toString('base64')}" alt="diagram">`;
+        return codeBlock(b.lines.join('\n'), { lang: b.lang });
       }).join('');
-      if (!blocks.length && /^\s*<svg[\s>]/.test(text)) inner = `<figure><img src="data:image/svg+xml;base64,${Buffer.from(text).toString('base64')}" alt="diagram"></figure>`;
-      else if (text) inner += markdown(text);
-      break;
+      const label = blocks.some((b) => b.lang === 'mermaid') ? 'diagram · mermaid source' : 'diagram';
+      return box(label, inner + (text ? ctx.md.render(text) : ''));
+    }
   }
-  const typeName = cell.loose ? 'text' : cell.type;
-  return `<section class="cell ${cell.type}" id="${esc(cell.id.replace('.', '-'))}"><header><a class="cid" href="#${esc(cell.id.replace('.', '-'))}">${esc(cell.id)} · ${esc(typeName)}</a>${argHtml}</header><div class="body">${inner}</div>${commentBox(cell.id, label)}</section>`;
+  return '';
 }
 
-const STATUS_CLASS = { '✅': 'st-ok', '⚠️': 'st-warn', '❌': 'st-bad' };
+function videoHtml(rel, ctx, id = '') {
+  const src = esc(urlPath(rel));
+  const exists = fs.existsSync(path.resolve(ctx.baseDir, rel));
+  if (!exists) ctx.warn(`video not found: ${rel}`);
+  return `<video${id ? ` id="${id}"` : ''} controls preload="metadata" playsinline src="${src}"><a href="${src}">Open the video</a></video><p class="fallback"><a href="${src}">Open ${esc(path.basename(rel))}</a>${exists ? '' : ' · <span class="missing">file not found at render</span>'}</p>`;
+}
 
-export function render(source, { baseDir = '.', warn = () => {} } = {}) {
+const blocksHtml = (blocks, ctx) => blocks.map((b) => (b.kind === 'md' ? ctx.md.render(b.text) : renderCell(b, ctx))).join('\n');
+
+function words(blocks) {
+  return blocks.reduce((n, b) => n + (b.kind === 'md' ? b.text : b.body.join(' ')).split(/\s+/).filter(Boolean).length, 0);
+}
+const allBlocks = (ch) => [...ch.intro, ...ch.screens, ...ch.items.flatMap((it) => [...it.intro, ...it.parts.flatMap((p) => p.blocks)]), ...ch.found, ...ch.limits];
+
+// Reading time: the chapter's own estimate, else ~200 words a minute plus half a minute per screen.
+export function minutes(ch) {
+  if (Number(ch.meta.minutes) > 0) return Number(ch.meta.minutes);
+  const b = allBlocks(ch);
+  const shots = b.filter((x) => x.kind === 'cell' && x.type === 'screenshot').length;
+  return Math.max(1, Math.round(words(b) / 200 + shots * 0.5));
+}
+
+// progress.md → the set of chapter numbers the user has read ("- chapter 2: read 2026-12-08").
+export function readChapters(text) {
+  const out = new Set();
+  for (const m of String(text || '').matchAll(/^\s*[-*]?\s*chapter\s+(\d+)\s*:\s*read\b/gim)) out.add(Number(m[1]));
+  return out;
+}
+
+const keyScreens = (ch) => {
+  const list = ch.screens.filter((b) => b.kind === 'cell' && b.type === 'screenshot');
+  return (list.length ? list : allBlocks(ch).filter((b) => b.kind === 'cell' && b.type === 'screenshot')).slice(0, 2);
+};
+
+function slidesHtml(doc, ctx) {
+  const n = doc.chapters.length;
+  const slides = doc.chapters.map((ch, k) => {
+    const shots = keyScreens(ch).map((c) => `<figure>${imageHtml(ctx.images[c.arg], c.arg, fences(c.body).text.split('\n')[0] || c.arg)}</figure>`).join('');
+    return `<li class="slide" id="slide-${ch.n}"><p class="count">${k + 1} / ${n}</p><h3>${ctx.md.renderInline(`${ch.n}. ${ch.title}`)}</h3><div class="screens${shots ? '' : ' none'}">${shots || '<p class="muted">No screens in this chapter.</p>'}</div>${ch.meta.covers ? `<p class="line">${ctx.md.renderInline(ch.meta.covers)}</p>` : ''}<a class="go" href="#ch-${ch.n}">Read chapter ${ch.n} →</a></li>`;
+  }).join('');
+  return `<section class="deck" aria-label="Slides, one per chapter"><ol class="slides">${slides}</ol><p class="deck-nav"><button type="button" data-step="-1" aria-label="Previous slide">←</button> <span>Slides · one per chapter</span> <button type="button" data-step="1" aria-label="Next slide">→</button></p></section>`;
+}
+
+function tourHtml(doc, ctx) {
+  const rel = assetPath(doc.meta.video);
+  if (!rel || !insideAssets(ctx.baseDir, rel)) {
+    ctx.warn(`front matter video: invalid path (must be under assets/): ${doc.meta.video}`);
+    return `<section class="tour"><p class="missing">Invalid path, must be under assets/: <code>${esc(doc.meta.video)}</code></p></section>`;
+  }
+  const marks = doc.chapters.filter((ch) => seconds(ch.meta.at) != null)
+    .map((ch) => `<li><a href="#tour" data-seek="${seconds(ch.meta.at)}">▶ ${esc(ch.meta.at)}</a> ${ctx.md.renderInline(`${ch.n}. ${ch.title}`)}</li>`).join('');
+  return `<section class="tour" aria-label="Narrated tour">${videoHtml(rel, ctx, 'tour')}${marks ? `<ol class="marks">${marks}</ol>` : ''}</section>`;
+}
+
+function itemHtml(it, ctx) {
+  const parts = it.parts.map((p) => `<div class="part p-${p.key.replace(/\s+/g, '-')}"><p class="plabel">${PARTS[p.key]}</p>${blocksHtml(p.blocks, ctx)}</div>`).join('\n');
+  const tag = it.found ? '<span class="tag">found by the checker</span>' : '';
+  return `<section class="item" id="item-${it.id.replace('.', '-')}"><h3><a class="iid" href="#item-${it.id.replace('.', '-')}">${esc(it.id)}</a> ${ctx.md.renderInline(it.title)}${tag}</h3>${blocksHtml(it.intro, ctx)}${parts}${commentBox(it.id, clip(it.title))}</section>`;
+}
+
+function chapterHtml(ch, next, ctx) {
+  const at = ctx.tour && seconds(ch.meta.at) != null ? ` <a class="seek" href="#tour" data-seek="${seconds(ch.meta.at)}">▶ ${esc(ch.meta.at)}</a>` : '';
+  const screens = ch.screens.length ? `<div class="screens-part"><p class="plabel">Screens</p>${blocksHtml(ch.screens, ctx)}</div>` : '';
+  const limits = ch.limits.length ? `<div class="part p-limits"><p class="plabel">Limits &amp; gaps</p>${blocksHtml(ch.limits, ctx)}</div>` : '';
+  const end = next ? `<a href="#ch-${next.n}">Next: ${next.n}. ${ctx.md.renderInline(next.title)} →</a>` : '<span class="muted">End of the proof</span>';
+  return `<section class="chapter" id="ch-${ch.n}">
+<p class="up"><a href="#index">↑ Index</a></p>
+<h2>${ch.n}. ${ctx.md.renderInline(ch.title)}${at}</h2>
+${ch.meta.covers ? `<p class="covers">${ctx.md.renderInline(ch.meta.covers)}</p>` : ''}
+${blocksHtml(ch.intro, ctx)}
+${screens}
+${ch.items.filter((it) => !it.found).map((it) => itemHtml(it, ctx)).join('\n')}
+${ch.items.some((it) => it.found) ? `<div class="found"><p class="plabel">Found by the checker</p>${blocksHtml(ch.found, ctx)}${ch.items.filter((it) => it.found).map((it) => itemHtml(it, ctx)).join('\n')}</div>` : ''}
+${limits}
+${commentBox(`Chapter ${ch.n}`, clip(ch.title))}
+<nav class="chend"><a href="#index">↑ Index</a> · ${end}</nav>
+</section>`;
+}
+
+export function render(source, { baseDir = '.', warn = () => {}, level } = {}) {
   const doc = parse(source);
-  const { meta, sections, claims } = doc;
+  const { meta } = doc;
+  const lv = level || meta.level || 'medium';
+  if (!LEVELS.includes(lv)) throw new ProofError(`level "${lv}" (use ${LEVELS.join(', ')})`);
   const proof = meta.proof || 'proof';
   const commit = meta.commit || 'unknown';
   const title = meta.title || proof;
-  loadImages(sections, baseDir, warn);
-  const hasMermaid = sections.some((s) => s.items.some((it) => it.type === 'diagram' && fences(it.body).blocks.some((b) => b.lang === 'mermaid')));
-
-  const counts = { '✅': 0, '⚠️': 0, '❌': 0 };
-  for (const c of claims) counts[c.status]++;
-  const summary = claims.length
-    ? `<ol class="summary">${claims.map((c) => `<li class="${STATUS_CLASS[c.status]}"><a href="#claim-${c.n}"><span class="icon" aria-label="${STATUS[c.status]}">${c.status}</span> <span>${inline(c.title)}</span></a></li>`).join('')}</ol>`
-    : '<p class="muted">No claims.</p>';
-
-  const body = sections.map((s) => {
-    const cells = s.items.map((it) => renderCell(it, baseDir, warn)).join('\n');
-    if (s.kind === 'intro') return cells ? `<div class="intro">${cells}</div>` : '';
-    if (s.kind === 'section') return `<section class="part"><h2>${inline(s.title)}</h2>${cells}</section>`;
-    const src = s.source || 'inferred';
-    const srcHtml = /^inferred/i.test(src)
-      ? `<span class="src inferred">inferred — my reading; reject it if wrong</span>`
-      : `<span class="src">source: ${inline(src)}</span>`;
-    const quote = s.quote ? `<blockquote class="quote">${inline(s.quote)}</blockquote>` : '';
-    return `<section class="claim ${STATUS_CLASS[s.status]}" id="claim-${s.n}"><h2><span class="icon" aria-label="${STATUS[s.status]}">${s.status}</span> <span class="cn">Claim ${s.n}</span> ${inline(s.title)}</h2><p class="meta">${STATUS[s.status]} · ${srcHtml}</p>${quote}${commentBox(`Claim ${s.n}`, '')}${cells}</section>`;
-  }).join('\n');
-
-  const stamp = [`commit <code>${esc(commit)}</code>`, meta.base && `base <code>${esc(meta.base)}</code>`, meta.created && esc(meta.created)].filter(Boolean).join(' · ');
-  const request = meta.request ? `<blockquote class="quote">${inline(meta.request)}</blockquote>` : '';
+  // Images: screenshot cells and Markdown images, all inlined.
+  const every = [doc.preface, doc.abstract || [], doc.since || [], ...doc.chapters.map(allBlocks)].flat();
+  const refs = [];
+  for (const b of every) {
+    if (b.kind === 'cell' && b.type === 'screenshot') refs.push({ arg: b.arg, line: b.line });
+    if (b.kind === 'md') for (const m of b.text.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)>?/g)) refs.push({ arg: m[1], line: b.line });
+  }
+  const images = loadImages(refs, baseDir, warn);
+  const ctx = { md: markdown(images), images, baseDir, warn, tour: false };
+  let top = '';
+  if (lv === 'full' && meta.video) { ctx.tour = true; top = tourHtml(doc, ctx); }
+  else if (lv === 'full') { warn('level full needs a front matter "video:"; showing slides instead'); top = slidesHtml(doc, ctx); }
+  else if (lv === 'medium' && doc.chapters.length) top = slidesHtml(doc, ctx);
+  let read = new Set();
+  try { read = readChapters(fs.readFileSync(path.join(baseDir, 'progress.md'), 'utf8')); } catch {}
+  const rows = doc.chapters.map((ch) => {
+    const ids = ch.items.map((it) => it.id);
+    const open = ch.items.filter((it) => it.parts.some((p) => p.key === 'not yet shown')).length;
+    const bits = [ch.meta.covers && ctx.md.renderInline(ch.meta.covers), ids.length && `items ${ids.length > 2 ? `${ids[0]}–${ids[ids.length - 1]}` : ids.join(', ')}`, `~${minutes(ch)} min`, open && `${open} not yet shown`].filter(Boolean);
+    const done = read.has(ch.n);
+    return `<li${done ? ' class="read"' : ''}><a href="#ch-${ch.n}"><span class="box" aria-label="${done ? 'read' : 'not read yet'}">${done ? '☑' : '☐'}</span> ${ch.n}. ${ctx.md.renderInline(ch.title)}</a><p>${bits.join(' · ')}</p></li>`;
+  }).join('');
+  const checked = !meta.checked ? 'not checked yet' : /^self(-checked)?$/i.test(meta.checked) ? 'self-checked' : `checked by ${esc(meta.checked)}`;
+  const stamp = [`commit <code>${esc(commit)}</code>`, meta.branch && `branch <code>${esc(meta.branch)}</code>`, meta.base && `base <code>${esc(meta.base)}</code>`, meta.environment && esc(meta.environment), checked].filter(Boolean).join(' · ');
   const data = JSON.stringify({ proof, commit }).replace(/</g, '\\u003c');
-
+  const body = doc.chapters.map((ch, k) => chapterHtml(ch, doc.chapters[k + 1], ctx)).join('\n');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -611,30 +502,29 @@ export function render(source, { baseDir = '.', warn = () => {} } = {}) {
 <main>
 <header class="top">
 <p class="kicker">Proof · <code>${esc(proof)}</code></p>
-<h1>${inline(title)}</h1>
+<h1>${ctx.md.renderInline(title)}</h1>
 <p class="stamp">${stamp}</p>
-${request}
-<p class="counts"><span class="ok">✅ ${counts['✅']} proven</span> <span class="warn">⚠️ ${counts['⚠️']} not verified</span> <span class="bad">❌ ${counts['❌']} broken</span></p>
-${summary}
-<div class="general"><label for="general">General note</label><textarea id="general" rows="3" placeholder="Anything about the whole proof"></textarea><p class="hint">Comment on any claim or cell, then Copy feedback and paste it into the chat.</p></div>
 </header>
+${top}
+<section class="index" id="index">
+<h2>Index</h2>
+${blocksHtml(doc.preface, ctx)}
+${doc.abstract ? `<div class="abstract"><p class="plabel">Abstract</p>${blocksHtml(doc.abstract, ctx)}</div>` : ''}
+${doc.since ? `<div class="since"><p class="plabel">Since your feedback</p>${blocksHtml(doc.since, ctx)}</div>` : ''}
+<p class="plabel">Chapters</p>
+<ol class="chapters">${rows}</ol>
+<p class="hint">Read a chapter, then tell me in the chat what you think. To mark passages here instead, use the Comment buttons and Copy feedback.</p>
+<details class="general"><summary>Note on the whole proof</summary><textarea id="general" rows="3" placeholder="Anything about the whole proof"></textarea></details>
+</section>
 ${body}
 </main>
-<footer class="bar"><span id="count">0 comments</span> · <button type="button" id="copy">Copy feedback</button><span id="copied" role="status"></span></footer>
+<footer class="bar" hidden><span id="count">0 comments</span> · <button type="button" id="copy">Copy feedback</button><span id="copied" role="status"></span></footer>
 <div id="manual" hidden><p>Copy this and paste it into the chat:</p><textarea readonly rows="10"></textarea><button type="button" id="closeManual">Close</button></div>
 <script id="proof-data" type="application/json">${data}</script>
 <script>
 ${compileFeedback.toString()}
 ${CLIENT}
 </script>
-${hasMermaid ? `<script type="module">
-try {
-  const { default: mermaid } = await import('${MERMAID_CDN}');
-  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-  mermaid.initialize({ startOnLoad: false, theme: dark ? 'dark' : 'default', securityLevel: 'strict' });
-  await mermaid.run({ querySelector: 'pre.mermaid' });
-} catch (e) { /* offline: the source stays visible as code */ }
-</script>` : ''}
 </body>
 </html>
 `;
@@ -648,13 +538,16 @@ const CLIENT = String.raw`
   try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }
   var general = document.getElementById('general');
+  var bar = document.querySelector('.bar');
   var boxes = Array.prototype.slice.call(document.querySelectorAll('.comment'));
   function count() {
     var n = (general.value.trim() ? 1 : 0);
     boxes.forEach(function (b) { if (b.querySelector('textarea').value.trim()) n++; });
     document.getElementById('count').textContent = n + (n === 1 ? ' comment' : ' comments');
+    bar.hidden = n === 0;
   }
   general.value = store.__general || '';
+  if (general.value) general.parentNode.open = true;
   general.addEventListener('input', function () { store.__general = general.value; save(); count(); });
   boxes.forEach(function (b) {
     var id = b.getAttribute('data-id');
@@ -671,6 +564,14 @@ const CLIENT = String.raw`
       var on = pre.classList.toggle('collapsed');
       btn.textContent = on ? 'Show all ' + btn.getAttribute('data-total') + ' lines' : 'Show less';
     });
+  });
+  var slides = document.querySelector('.slides');
+  document.querySelectorAll('.deck-nav button').forEach(function (btn) {
+    btn.addEventListener('click', function () { slides.scrollBy({ left: Number(btn.getAttribute('data-step')) * slides.clientWidth, behavior: 'smooth' }); });
+  });
+  var tour = document.getElementById('tour');
+  document.querySelectorAll('[data-seek]').forEach(function (a) {
+    a.addEventListener('click', function () { if (!tour) return; tour.currentTime = Number(a.getAttribute('data-seek')); tour.play(); });
   });
   function message() {
     var items = boxes.map(function (b) {
@@ -700,73 +601,96 @@ const CLIENT = String.raw`
 `;
 
 const CSS = `
-:root{--bg:#fff;--fg:#1c1e21;--muted:#5b616b;--line:#dfe2e6;--card:#f6f7f9;--code:#f1f3f5;--accent:#1f5fbf;--ok:#1a7f37;--warn:#9a6700;--bad:#c62828;--okbg:#e9f6ec;--warnbg:#fff6dd;--badbg:#fdecec;--hc:#5c6670;--hs:#0b7330;--hn:#a14a00;--hk:#9a2a99;--ht:#0a6b80;--hf:#1f5bb8;--hp:#4d5560;--hadd:#17692e;--haddbg:#e3f4e7;--hdel:#b42318;--hdelbg:#fbe4e2}
-@media (prefers-color-scheme:dark){:root{--bg:#15171a;--fg:#e6e8eb;--muted:#a0a6ae;--line:#30343a;--card:#1d2024;--code:#1a1d21;--accent:#7cb3ff;--ok:#5fd17a;--warn:#e3b341;--bad:#ff7b72;--okbg:#14291b;--warnbg:#2d2510;--badbg:#341a1a;--hc:#8b949e;--hs:#7ee0a0;--hn:#f2a66b;--hk:#d7a6ff;--ht:#5fd0e6;--hf:#82b8ff;--hp:#b0b7c0;--hadd:#6fdc8c;--haddbg:#16301f;--hdel:#ff8b82;--hdelbg:#3a1c1c}}
+:root{--bg:#fff;--fg:#1c1e21;--muted:#5b616b;--line:#e2e5e9;--soft:#f6f7f9;--code:#f6f8fa;--accent:#1f5fbf;--open:#8a5a00;--openbg:#fdf7e8;--add:#e6f4ea;--del:#fbe9e7}
+@media (prefers-color-scheme:dark){:root{--bg:#16181b;--fg:#e6e8eb;--muted:#a0a6ae;--line:#2e3238;--soft:#1d2024;--code:#1b1e22;--accent:#7cb3ff;--open:#e0b45a;--openbg:#2a2414;--add:#15301f;--del:#3a1d1d}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-wrap:anywhere}
-main{max-width:860px;margin:0 auto;padding:16px 14px 72px}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-wrap:anywhere}
+main{max-width:780px;margin:0 auto;padding:18px 16px 80px}
 a{color:var(--accent)}
 code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:12.5px}
-:not(pre)>code{background:var(--code);padding:1px 4px;border-radius:4px}
-h1{font-size:21px;line-height:1.25;margin:2px 0 6px}
-h2{font-size:17px;line-height:1.3;margin:0 0 4px}
-h3,h4,h5,h6{font-size:15px;margin:12px 0 4px}
-p{margin:6px 0}
-.kicker,.stamp,.meta,.muted{color:var(--muted);font-size:13px;margin:2px 0}
-blockquote{margin:8px 0;padding:2px 10px;border-left:3px solid var(--line);color:var(--muted)}
-.counts{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:13px;font-weight:600;margin:10px 0 4px}
-.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
-.summary{list-style:none;padding:0;margin:6px 0 12px;border:1px solid var(--line);border-radius:8px}
-.summary li{border-top:1px solid var(--line)}.summary li:first-child{border-top:0}
-.summary a{display:flex;gap:8px;padding:7px 10px;color:var(--fg);text-decoration:none}
-.summary a:hover{background:var(--card)}
-.general label{display:block;font-weight:600;font-size:13px;margin:8px 0 4px}
-.hint{font-size:12px;color:var(--muted);margin:4px 0 0}
+:not(pre)>code{background:var(--soft);padding:1px 4px;border-radius:4px}
+h1{font-size:22px;line-height:1.25;margin:2px 0 6px}
+h2{font-size:19px;line-height:1.3;margin:6px 0 4px}
+h3{font-size:16px;line-height:1.35;margin:0 0 4px}
+h4,h5,h6{font-size:15px;margin:12px 0 4px}
+p{margin:8px 0}
+ul,ol{padding-left:22px}
+.kicker,.stamp,.muted,.covers,.hint{color:var(--muted);font-size:13px;margin:2px 0}
+.covers{font-size:14px;margin-bottom:10px}
+blockquote{margin:8px 0;padding:2px 12px;border-left:3px solid var(--line);color:var(--muted)}
+.plabel{font-size:11.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:16px 0 2px}
+.index{margin-top:18px;padding-top:6px;border-top:1px solid var(--line)}
+.chapters{list-style:none;padding:0;margin:4px 0 10px}
+.chapters li{padding:8px 0;border-bottom:1px solid var(--line)}
+.chapters li a{font-weight:600;text-decoration:none}
+.chapters li p{margin:2px 0 0 26px;font-size:13px;color:var(--muted)}
+.chapters .box{display:inline-block;width:20px;color:var(--muted);font-weight:400}
+.chapters li.read a{color:var(--muted)}
+.general summary{font-size:13px;color:var(--muted);cursor:pointer}
 textarea{width:100%;font:inherit;font-size:14px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;resize:vertical}
 textarea:focus{outline:2px solid var(--accent);outline-offset:0}
-.claim,.part{margin:22px 0 0;padding-top:14px;border-top:2px solid var(--line)}
-.claim.st-ok{border-top-color:var(--ok)}.claim.st-warn{border-top-color:var(--warn)}.claim.st-bad{border-top-color:var(--bad)}
-.claim h2 .cn{color:var(--muted);font-weight:600}
-.src.inferred{color:var(--warn);font-weight:600}
-.cell{margin:12px 0;border:1px solid var(--line);border-radius:8px;background:var(--card);min-width:0}
-.cell>header{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12px}
-.cell .cid{color:var(--muted);font-weight:600;text-decoration:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;white-space:nowrap}
-.cell .arg{background:none;padding:0;min-width:0}
-.cell .body{padding:4px 10px 8px;min-width:0}
-.cell.explain .body,.cell.explain>header{background:var(--bg)}
-.cell.explain{background:var(--bg)}
-pre{margin:8px 0;padding:8px 0;background:var(--code);border:1px solid var(--line);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.45}
-pre .l{display:block;padding:0 10px;min-height:1.45em}
-pre.numbered .l{position:relative;padding-left:46px}
-pre.numbered .l::before{content:attr(data-n);position:absolute;left:0;width:36px;text-align:right;color:var(--muted);opacity:.8}
-pre.out{border-left:3px solid var(--muted)}
-pre.collapsed .more{display:none}
-.tc{color:var(--hc);font-style:italic}.ts{color:var(--hs)}.tn{color:var(--hn)}.tk{color:var(--hk)}.tt{color:var(--ht)}.tf{color:var(--hf)}.tp{color:var(--hp)}
-pre .l.add{color:var(--hadd);background:var(--haddbg)}pre .l.del{color:var(--hdel);background:var(--hdelbg)}
-.showall,.ctoggle,#copy,#closeManual{font:inherit;font-size:12.5px;color:var(--accent);background:none;border:1px solid var(--line);border-radius:6px;padding:3px 9px;cursor:pointer}
-.showall{margin:-2px 0 6px}
-figure{margin:8px 0}
-img,video{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:6px;background:var(--code)}
+.chapter{margin:34px 0 0;padding-top:10px;border-top:2px solid var(--line)}
+.up{margin:0;font-size:12.5px;text-align:right}
+.up a,.chend a{text-decoration:none}
+.seek{font-size:13px;font-weight:400;margin-left:6px;text-decoration:none}
+.item{margin:26px 0 0}
+.item h3 .iid{color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;text-decoration:none;margin-right:4px}
+.tag{display:inline-block;margin-left:8px;font-size:11.5px;font-weight:500;color:var(--muted);border:1px solid var(--line);border-radius:10px;padding:0 7px;vertical-align:2px}
+.part>.plabel:first-child{margin-top:12px}
+.p-not-yet-shown{margin:12px 0;padding:2px 12px 4px;background:var(--openbg);border-left:3px solid var(--open);border-radius:0 6px 6px 0}
+.p-not-yet-shown>.plabel{color:var(--open)}
+.p-changed>.plabel{color:var(--open)}
+.p-limits{margin-top:22px}
+.cell{margin:10px 0;border:1px solid var(--line);border-radius:6px;background:var(--code);min-width:0;overflow:hidden}
+.cell>.label{padding:4px 10px;font-size:11.5px;color:var(--muted);border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.cell>.label code{background:none;padding:0;font-size:11.5px}
+.cell>p,.cell>ul{margin:6px 10px}
+pre.code{margin:0;padding:8px 0;background:var(--code);white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.5}
+:not(.cell)>pre.code,.long>pre.code{border-radius:6px}
+:not(.cell)>pre.code{border:1px solid var(--line);margin:10px 0}
+.cell .long>pre.code{border:0;margin:0}
+.cell pre.code+pre.code,.cell pre.code+.long,.cell .long+pre.code{border-top:1px dashed var(--line)}
+pre.code .line{display:block;padding:0 10px;min-height:1.5em}
+pre.code.numbered .line{position:relative;padding-left:48px}
+pre.code.numbered .line::before{counter-increment:ln;content:counter(ln);position:absolute;left:0;width:38px;text-align:right;color:var(--muted);opacity:.7}
+pre.code.collapsed .line.more{display:none}
+pre.code .line.add{background:var(--add)}pre.code .line.del{background:var(--del)}
+.shiki span{color:var(--shiki-light)}
+@media (prefers-color-scheme:dark){.shiki span{color:var(--shiki-dark)}}
+.showall,.ctoggle,#copy,#closeManual,.deck-nav button{font:inherit;font-size:12.5px;color:var(--accent);background:none;border:1px solid var(--line);border-radius:6px;padding:2px 9px;cursor:pointer}
+.showall{margin:6px 10px}
+.shot{margin:12px 0}
+img,video{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:6px;background:var(--soft)}
 video{width:100%}
 .caption,.fallback{font-size:13px;color:var(--muted)}
-.caption p{margin:2px 0}
-.missing{color:var(--bad)}
+.caption p{margin:4px 0}
+.missing{color:var(--open);font-weight:600}
 .table{overflow-x:auto;max-width:100%}
-table{border-collapse:collapse;font-size:13px;margin:8px 0}
-th,td{border:1px solid var(--line);padding:4px 8px;text-align:left}
-.mermaid-wrap{overflow-x:auto;max-width:100%}
-pre.mermaid{padding:8px 10px}
-pre.mermaid[data-processed]{background:none;border:0;white-space:normal}
-.comment{padding:0 10px 8px}
-.claim>.comment{padding:4px 0 0}
-.comment.has .ctoggle{border-color:var(--accent);font-weight:600}
+table{border-collapse:collapse;font-size:13.5px;margin:10px 0}
+th,td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}
+.comment{margin:10px 0 0}
+.ctoggle{border:0;padding:0;color:var(--muted);font-size:12px;text-decoration:underline dotted}
+.comment.has .ctoggle{color:var(--accent);font-weight:600}
 .comment textarea{margin-top:6px}
-.bar{position:fixed;left:0;right:0;bottom:0;padding:8px 14px;background:var(--bg);border-top:1px solid var(--line);font-size:13px;text-align:center}
+.chend{margin:22px 0 0;font-size:14px}
+.deck{margin:14px 0 4px}
+.slides{list-style:none;margin:0;padding:0;display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
+.slide{flex:0 0 100%;scroll-snap-align:start;border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;background:var(--soft);min-width:0}
+.slide .count{margin:0;font-size:12px;color:var(--muted)}
+.slide .screens{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:8px 0}
+.slide .screens figure{margin:0}
+.slide .line{margin:6px 0}
+.slide .go{font-size:14px;font-weight:600;text-decoration:none}
+.deck-nav{display:flex;align-items:center;justify-content:center;gap:10px;font-size:12px;color:var(--muted);margin:6px 0}
+.tour{margin:14px 0 4px}
+.marks{list-style:none;padding:0;margin:6px 0;font-size:13.5px}
+.marks a{text-decoration:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;margin-right:4px}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:7px 14px;background:var(--bg);border-top:1px solid var(--line);font-size:13px;text-align:center}
+.bar[hidden]{display:none}
 #copy{font-weight:600;color:#fff;background:var(--accent);border-color:var(--accent)}
 @media (prefers-color-scheme:dark){#copy{color:#0b1220}}
-#copied{color:var(--ok)}
-#manual{position:fixed;left:8px;right:8px;bottom:52px;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,.25)}
+#manual{position:fixed;left:8px;right:8px;bottom:52px;padding:10px;background:var(--soft);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,.25)}
 #manual textarea{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
 `;
 
@@ -775,16 +699,16 @@ pre.mermaid[data-processed]{background:none;border:0;white-space:normal}
 function main(argv) {
   const args = argv.slice(2);
   if (!args.length || args.includes('-h') || args.includes('--help')) {
-    console.log('usage: node render.mjs <dir>/proof.md [--out <file>]   → writes <dir>/proof.html');
+    console.log('usage: node render.mjs <dir>/proof.md [--out <file>] [--level min|medium|full]   → writes <dir>/proof.html');
     return 0;
   }
   const src = path.resolve(args[0]);
-  const oi = args.indexOf('--out');
-  const out = oi >= 0 ? path.resolve(args[oi + 1]) : path.join(path.dirname(src), 'proof.html');
+  const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+  const out = opt('--out') ? path.resolve(opt('--out')) : path.join(path.dirname(src), 'proof.html');
   const warnings = [];
   let html;
   try {
-    html = render(fs.readFileSync(src, 'utf8'), { baseDir: path.dirname(src), warn: (w) => warnings.push(w) });
+    html = render(fs.readFileSync(src, 'utf8'), { baseDir: path.dirname(src), warn: (w) => warnings.push(w), level: opt('--level') });
   } catch (e) {
     if (e instanceof ProofError || e.code === 'ENOENT') { console.error(`render: ${e.message}`); return 1; }
     throw e;

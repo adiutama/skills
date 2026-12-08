@@ -2,23 +2,51 @@
 proof: invoice-reparse
 title: Reparse fixes wrong invoice totals
 commit: a1b2c3d
+branch: fix/invoice-reparse-totals
 base: main @ 9f8e7d6
+environment: local · node 22 · postgres 16 (seeded, disposable)
+checked: checker thread on a second model
+level: medium
+video: assets/tour.mp4
 created: 2026-12-04 17:20
-request: "make reparse fix totals without patching the UI"
 ---
 
-## Changes since last proof
+## Abstract
 
-- **C1.3** (run): now shows the test failing at base, as asked.
+Reparse now re-runs the extractor, which applies the discount per line in the shared resolver, so INV-42 shows 120 instead of 145. The endpoint returns the corrected total. Two things are open: the list only shows the new total after a reload, and the 500-invoice timing was not measured because the seed stops at 32.
 
-## Claim 1 · Reparse fixes a wrong total without touching the UI
-status: ✅ · source: user · quote: "reparse should fix it, never patch the UI"
+## Since your feedback
 
-::: explain
-The total rule lives in the shared resolver (`resolveTotal`). Reparse re-runs the extractor, which calls it; the UI only reads the stored total. Escaping check: <script>alert(1)</script> & "quotes".
+- "show the test failing at base" → the run in [1.1](#item-1-1) now holds the base run and the HEAD run.
+- "the bench claim reads like a guess" → [2.2](#item-2-2) now says what was measured and what was not.
+
+## 1. Invoice page
+covers: the invoice detail and list screens after a reparse
+at: 0:00
+
+The screens a person sees: the detail page before the fix, and the list after a reparse.
+
+### Screens
+
+::: screenshot assets/reparse-before.jpg
+INV-42 before the fix: total 145, with the Reparse button.
 :::
 
-::: code src/kernel/resolver.ts:42-49
+::: screenshot assets/invoice-list.jpg
+The list after reparse: INV-42 now reads 120 and says "reparsed just now".
+:::
+
+### 1.1 Reparse fixes a wrong total, without touching the UI
+
+#### Plan
+
+> "reparse should fix it, never patch the UI" — your message in the planning thread ([spec R2](#ch-1))
+
+#### Claim
+
+The total rule lives in the shared resolver (`resolveTotal`). Reparse re-runs the extractor, which calls it; the UI only reads the stored total. Discounts now apply per line before tax, because the old sum-level discount counted bundle discounts twice. Escaping check: <script>alert(1)</script> & "quotes".
+
+::: code src/kernel/resolver.ts:42-47
 ```ts
 export function resolveTotal(lines: Line[]): Money {
   // Discounts apply per line before tax; the old code applied them to the sum, which double-counted bundles whose discount_reference_id_for_the_bundle_line_is_very_long_and_has_no_spaces_at_all
@@ -28,6 +56,22 @@ export function resolveTotal(lines: Line[]): Money {
 }
 ```
 :::
+
+::: run git diff 9f8e7d6 -- src/kernel/resolver.ts
+```diff
+diff --git a/src/kernel/resolver.ts b/src/kernel/resolver.ts
+--- a/src/kernel/resolver.ts
++++ b/src/kernel/resolver.ts
+@@ -44,3 +44,3 @@ export function resolveTotal(lines: Line[]): Money {
+-  const net = sum(lines.map((l) => l.qty * l.unitPrice)) - sum(lines.map((l) => l.discount));
++  const net = lines.map((l) => l.qty * l.unitPrice - l.discount);
+   const tax = net.map((n, i) => n * lines[i].taxRate);
+```
+:::
+
+#### Result
+
+The checker ran the pinning test at the base with only the test files applied, then at the stamped commit. The base run fails at the asserted total, so the test pins this change.
 
 ::: run pnpm test resolver
 ```text
@@ -43,27 +87,74 @@ export function resolveTotal(lines: Line[]): Money {
 :::
 
 ::: screenshot assets/invoice-42.jpg
-Invoice 42 after reparse, total 120
+INV-42 after reparse, total 120 (taken by the checker at a1b2c3d).
 :::
 
-::: run git diff 9f8e7d6 -- src/kernel/resolver.ts
-```diff
-diff --git a/src/kernel/resolver.ts b/src/kernel/resolver.ts
---- a/src/kernel/resolver.ts
-+++ b/src/kernel/resolver.ts
-@@ -44,3 +44,3 @@ export function resolveTotal(lines: Line[]): Money {
--  const net = sum(lines.map((l) => l.qty * l.unitPrice)) - sum(lines.map((l) => l.discount));
-+  const net = lines.map((l) => l.qty * l.unitPrice - l.discount);
-   const tax = net.map((n, i) => n * lines[i].taxRate);
+Replay:
+
+```sh
+git worktree add /tmp/base 9f8e7d6 && git -C /tmp/base checkout a1b2c3d -- test/
+(cd /tmp/base && pnpm test resolver); pnpm test resolver
+```
+
+### 1.2 The list shows the new total without a reload
+
+#### Plan
+
+> "after reparse the list should just update" — your message, 3 Dec
+
+#### Claim
+
+The reparse handler refreshes the list query after it saves.
+
+#### Result
+
+The list screenshot above was taken after a manual reload.
+
+#### Not yet shown
+
+The list updating by itself. The checker pressed Reparse and the row kept 145 until a reload; nothing in the code refreshes the list query yet (`src/ui/InvoiceList.tsx` has no subscription).
+
+### Found by the checker
+
+### 1.3 Reparse keeps the invoice's manual note
+
+#### Plan
+
+Added by the checker: a reparse rewrites the record, so a person's note could be lost.
+
+#### Result
+
+::: run pnpm test reparse-keeps-note
+```text
+✓ reparse › keeps notes a person wrote (31ms)
+1 passed
 ```
 :::
 
-## Claim 2 · The reparse endpoint returns the corrected total
-status: ✅ · source: spec: R4 in docs/specs/reparse.md
+### Limits & gaps
+
+- The list does not refresh by itself (1.2).
+
+## 2. Reparse API
+covers: the endpoint and its timing on many invoices
+at: 0:42
+
+### 2.1 The reparse endpoint returns the corrected total
+
+#### Plan
+
+Spec R4 in `docs/specs/reparse.md`: "POST /invoices/:id/reparse answers with the stored record".
+
+#### Claim
+
+The handler returns the record it just stored, so the caller sees the new total without a second request.
+
+#### Result
 
 ::: request POST /invoices/42/reparse → 200
 ```http
-POST /invoices/42/reparse
+POST /invoices/42/reparse HTTP/1.1
 Host: localhost:4100
 Authorization: ‹redacted›
 ```
@@ -76,6 +167,12 @@ content-type: application/json
 ```
 :::
 
+The stored row, read back:
+
+```json
+{ "id": 42, "total": 120, "parsedAt": "2026-12-04T17:12:09Z" }
+```
+
 ::: diagram
 ```mermaid
 flowchart LR
@@ -86,8 +183,28 @@ flowchart LR
 ```
 :::
 
-## Claim 3 · Reparse of 500 invoices stays under 10 seconds
-status: ⚠️ · source: inferred
+### 2.2 Reparse of 500 invoices stays under 10 seconds
+
+#### Plan
+
+Added by me: you asked for "reparse on the whole month", which is about 500 invoices.
+
+#### Claim
+
+Reparse handles one invoice at a time in a single transaction, so 500 should take well under 10 seconds.
+
+::: code scripts/seed_invoices.py:3-8
+```
+def seed(db, count: int = 32) -> None:
+    """Insert `count` invoices; the bench needs 500,
+    so this seed is why the run stops at 32."""
+    for n in range(1, count + 1):
+        db.execute("INSERT INTO invoices (id, total) VALUES (?, ?)", (n, 145))  # old total
+    print(f"seeded {count}")
+```
+:::
+
+#### Result
 
 ::: run node scripts/bench-reparse.mjs --count 500
 ```text
@@ -127,30 +244,19 @@ timeout after 32 invoices (seeded DB too small to finish)
 ```
 :::
 
-::: code scripts/seed_invoices.py:3-9
-```
-def seed(db, count: int = 32) -> None:
-    """Insert `count` invoices; the bench needs 500,
-    so this seed is why the run stops at 32."""
-    for n in range(1, count + 1):
-        db.execute("INSERT INTO invoices (id, total) VALUES (?, ?)", (n, 145))  # old total
-    print(f"seeded {count}")
-```
-:::
-
 | Run | Invoices | Time |
 |---|---|---|
 | base | 32 | 4.1 s |
 | HEAD | 32 | 3.9 s |
 
-## Claim 4 · The reparse flow shows the new total without a reload
-status: ❌ · source: user
+#### Not yet shown
 
-::: video assets/claim4.mp4
-0:18 narrated reparse flow: the total stays 145 until a manual reload
-:::
+The 500-invoice time: the seed stops at 32, so the run never reached 500.
 
-## Not claimed
+#### changed:
 
-- Totals on invoices already exported to accounting are not rewritten.
-- No change to the UI components.
+The plan said "the whole month"; the bench uses a seeded copy instead of the real month, because the real data has personal records.
+
+### Limits & gaps
+
+- Timing at 500 invoices is not measured (2.2).

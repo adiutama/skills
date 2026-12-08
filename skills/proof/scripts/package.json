@@ -1,0 +1,16 @@
+{
+  "name": "proof-render",
+  "private": true,
+  "type": "module",
+  "description": "Renders a proof.md into one offline proof.html (markdown-it + Shiki).",
+  "scripts": {
+    "test": "node --test '*.test.mjs'"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "markdown-it": "^15.0.3",
+    "shiki": "^4.6.1"
+  }
+}
