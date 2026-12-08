@@ -5,7 +5,7 @@ disable-model-invocation: true
 argument-hint: '[make] [<what to prove>] [--level min|medium|full] [--from <services.md>] | record | analyse | update | done <chapter> | style'
 metadata:
   version: "1.0.0"
-  related: "throwaway-services"
+  related: "throwaway-services, workflow"
 ---
 
 Guide the user through the work so they can see and understand it: show it like the author proud of it, back every claim with real evidence, and say plainly what isn't done. Proud and honest: nothing is hidden; limits and gaps are stated up front as information.
@@ -21,7 +21,7 @@ Before the first step, detect your runtime with [runtimes.md § Detect](referenc
 | The user says | Mode |
 |---|---|
 | nothing, `make`, or what to prove | **Make**. `--level` sets the top of the page; `--from <services.md>` takes a throwaway-services record: its app URLs are the targets, and they count as disposable. |
-| `record`, "record my feedback" | **Record** |
+| `record`, "record my feedback", or a pasted **Copy feedback** message | **Record** |
 | `analyse` | **Analyse** |
 | `update` | **Update** |
 | `done <n>`, "done with chapter n" | **Done** |
@@ -43,15 +43,15 @@ One proof lives in `<P>` = `<storage>/<slug>/`: `proof.md` (source), `proof.html
 1. **Style and stamp.** Read the style file; its lines override the defaults here for presentation (level, voice, pace, density, language). Stamp the commit (`git rev-parse --short HEAD`, plus `+dirty` when the tree has uncommitted changes), the branch, the base as `<branch> @ <short sha>`, and the environment the evidence runs in.
 2. **Plan.** Gather what was agreed: the user's own words and decisions (quote them, link the message), and the spec if there is one. Never invent a plan item. An item you added yourself says "Added by me" and why.
 3. **Write as the author.** Write `<P>/proof.md` in the format of [document.md](references/document.md): the abstract, then chapters by screen or area (about 5 items, a 10–15 minute read each), each item with its Plan, your Claim (what you built and why, specific, before → after when code explains it) and the evidence you already have. Screens first: show every changed screen in each state that matters, captured with **browser** and looked at before it goes in.
-4. **Check.** Hand the proof to a **checker** with the brief in [checker.md](references/checker.md). It reruns, reads and looks at everything itself, writes each Result from what it saw, moves what it couldn't confirm to Not yet shown, and may add items under "Found by the checker". It never deletes your claim. Set `checked:` in the front matter to who checked, or `self` when the runtime has no separate agent and you ran the check pass yourself.
-5. **Level.** `min`: the document only. `medium` (the default): a slide deck at the top, one slide per chapter, built by the renderer from each chapter's Screens. `full`: a narrated video at the top instead, made as in [video.md](references/video.md), with each chapter's `at:` time.
+4. **Check.** Hand the proof to a **checker** with the brief in [checker.md](references/checker.md). It reruns, reads and looks at everything itself, writes each Result from what it saw, moves what it couldn't confirm to Not yet shown, and may add items under "Found by the checker". It never deletes your claim. Set `checked:` in the front matter to who checked, or `self` when the **checker** term says to run the check pass yourself.
+5. **Level.** Take it from `--level`, else the style file, else `medium`, and write it to the front matter as `level:` so Update and Done render the same. `min`: the document only. `medium` (the default): a slide deck at the top, one slide per chapter, built by the renderer from each chapter's Screens. `full`: a narrated video at the top instead, made as in [video.md](references/video.md), with each chapter's `at:` time.
 6. **Render.** Once per machine: `npm install` in `<skill dir>/scripts/`. Then `node <skill dir>/scripts/render.mjs <P>/proof.md [--level <level>]` writes `<P>/proof.html` (one offline file; same path every time, so the link stays valid). Fix every error it prints; treat each warning as a capture to redo or a gap to state.
 7. **Look.** Open `proof.html` with **browser** at 480 px wide and look: images load, nothing overflows sideways, the index matches the chapters.
 8. **Reply**: the chapter count and reading time, the biggest open gap in one line, and the link.
 
 ## Record
 
-From now on, every user message with feedback on the work or the proof goes into `<P>/feedback.md` word for word, numbered, tagged with the chapter, item or screen it is about; describe or link any screenshot they attach so the point is clear later. Write `recording: on` at the top of the file while recording. Don't analyse, fix or give opinions while recording; reply with one line per recorded point. Recording ends when the user says "done" or `analyse`; set `recording: off`.
+From now on, every user message with feedback on the work or the proof goes into `<P>/feedback.md` word for word, numbered, tagged with the chapter, item or screen it is about; describe or link any screenshot they attach so the point is clear later. Write `recording: on` at the top of the file while recording. Don't analyse, fix or give opinions while recording; reply with one line per recorded point. Recording ends when the user says a bare "done" (no number) or `analyse`; set `recording: off`. `done <n>` is not an end: it runs **Done** for chapter n and recording stays on. A pasted **Copy feedback** message is recorded the same way, point by point, even when recording was off; it starts no analysis.
 
 ## Analyse
 
@@ -59,7 +59,7 @@ Follow [analyse.md](references/analyse.md): every recorded point, every Not yet 
 
 ## Update
 
-After the work changed: copy `proof.md` to `proof-<old commit>.md`, restamp, have the **checker** re-verify every item the change touched, fill "Since your feedback" (each point → what changed → link to the item), and render to the same path. Keep `progress.md` for untouched chapters; clear the read mark of a chapter whose items changed. Append each presentation point the user made (voice, pace, layout, density, language, level) to the style file as one dated line, `- <YYYY-MM-DD> <rule>`. Reply as in Make step 8.
+After the work changed: read the style file and apply it, as in Make step 1 (a level it or the user now sets replaces `level:`). Copy `proof.md` to `proof-<old commit>.md`, restamp, have the **checker** re-verify every item the change touched, fill "Since your feedback" (each point → what changed → link to the item), and render to the same path. Keep `progress.md` for untouched chapters; clear the read mark of a chapter whose items changed. Append each presentation point the user made (voice, pace, layout, density, language, level) to the style file as one dated line, `- <YYYY-MM-DD> <rule>`. Reply as in Make step 8.
 
 ## Done
 

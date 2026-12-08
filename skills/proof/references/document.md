@@ -134,4 +134,4 @@ Overall: <note on the whole proof>
 - **Chapter 2** (Reparse API): <comment>
 ```
 
-Comments are saved in the browser per proof and commit. Treat a pasted message like recorded feedback: put it in `feedback.md` and analyse it.
+Comments are saved in the browser per proof and commit. A pasted message is feedback like any other: record it as in Record (SKILL.md), each point word for word into `feedback.md`, even when recording was off, and analyse nothing until the user says `analyse`.
