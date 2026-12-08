@@ -66,3 +66,49 @@ test('the bb checker spawns through the path find-workflow.sh prints, per revisi
   assert.match(bb, /subagent \(the Agent tool\)/);
   assert.match(bb, /`checked: self`\) only when none of these can run/);
 });
+
+test('rev.sh: the short sha when clean; when dirty, a hash of the change that moves with every edit, untracked files included', (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-rev-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' }).stdout.trim();
+  git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'one\n'); git('add', '-A'); git('commit', '-qm', 'c');
+  const rev = () => spawnSync('sh', [path.join(SKILL, 'scripts/rev.sh')], { cwd: repo, encoding: 'utf8' }).stdout.trim();
+  const sha = git('rev-parse', '--short', 'HEAD');
+  assert.equal(rev(), sha);
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'two\n');
+  const d1 = rev();
+  assert.match(d1, new RegExp(`^${sha}-dirty-[0-9a-f]{7}$`));
+  assert.equal(rev(), d1, 'stable while the tree does not change');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'three\n');
+  const d2 = rev();
+  assert.notEqual(d2, d1, 'a changed dirty tree is a new revision');
+  fs.writeFileSync(path.join(repo, 'new file.txt'), 'x\n');
+  const d3 = rev();
+  assert.notEqual(d3, d2, 'an untracked file counts');
+  fs.writeFileSync(path.join(repo, 'new file.txt'), 'y\n');
+  assert.notEqual(rev(), d3, 'an untracked file\'s content counts');
+  // An untracked symlink to a folder (node_modules linked in, which `node_modules/` in .gitignore doesn't match) is hashed by its target.
+  const d4 = rev();
+  fs.symlinkSync(os.tmpdir(), path.join(repo, 'linked'));
+  const r = spawnSync('sh', [path.join(SKILL, 'scripts/rev.sh')], { cwd: repo, encoding: 'utf8' });
+  assert.equal(r.stderr, '', 'no error on a linked folder');
+  assert.notEqual(r.stdout.trim(), d4);
+});
+
+test('the checker brief is an interface: every runtime term is filled by the author, each pass starts in a new folder', () => {
+  const md = fs.readFileSync(path.join(SKILL, 'references/checker.md'), 'utf8');
+  const brief = md.slice(md.indexOf('```markdown\n') + 12, md.indexOf('\n```\n', md.indexOf('```markdown')));
+  assert.ok(!/\*\*[a-z ]+\*\*/.test(brief), 'no glossary term left for the checker to resolve');
+  const author = ['<P>', '<C>', '<skill dir>', '<repo path>', '<commit>', '<base branch>', '<base sha>', '<apps>', '<browser>'];
+  const checker = ['<tmp dir>', '<test files>', '<n>', '<W>'];
+  const found = [...new Set(brief.match(/<[a-z][a-z ]*>|<[A-Z]>/g))];
+  for (const p of found) assert.ok(author.includes(p) || checker.includes(p), `unknown placeholder ${p}`);
+  for (const p of author) assert.ok(found.includes(p), `the author fills ${p}`);
+  assert.match(brief, /^Browser: +<browser>/m);
+  assert.match(brief, /^Replay: /m);
+  assert.ok(!/cp -R <P>\/assets <C>\/assets/.test(brief), 'never copies into an existing assets/');
+  assert.match(brief, /mkdir <C>\/pass-<n>/);
+  assert.match(brief, /cp -R <P>\/assets <W>\/assets/);
+});
+

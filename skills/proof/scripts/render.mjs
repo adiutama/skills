@@ -344,8 +344,13 @@ const seconds = (at) => {
   return p.length && p.every((x) => Number.isFinite(x)) ? p.reduce((s, x) => s * 60 + x, 0) : null;
 };
 
+// A replay holding a <placeholder> (a session id, an id to fill) can't be run as written; a shell redirect (`< f`, `<<EOF`) is fine.
+const PLACEHOLDER = /<([a-z][\w-]*(?: [\w-]+)*)>/i;
+
 function renderCell(cell, ctx) {
   const { blocks, text } = fences(cell.body);
+  const ph = (cell.type === 'run' || cell.type === 'request') && cell.arg.match(PLACEHOLDER);
+  if (ph) ctx.warn(`line ${cell.line}: the replay holds a placeholder (${ph[0]}); write it so it runs as written, or as numbered manual steps`);
   const caption = text ? `<div class="caption">${ctx.md.render(text)}</div>` : '';
   const box = (label, inner) => `<figure class="cell ${cell.type}"><figcaption class="label">${label}</figcaption>${inner}</figure>`;
   switch (cell.type) {

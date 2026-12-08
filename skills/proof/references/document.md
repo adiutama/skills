@@ -72,7 +72,7 @@ The author's voice: what you built and why, proud and specific. Name the choice 
 
 ### Result
 
-What the checker saw itself, never the author's report of it. Each piece of evidence is a cell with its replay command beside it, so the user can run it again.
+What the checker saw itself, never the author's report of it. Each piece of evidence is a cell with its replay beside it, so the user can repeat it: a command that runs as written (no `<placeholder>`, no session id; the renderer warns on one), or numbered manual steps for a screen.
 
 | Evidence | Holds |
 |---|---|
@@ -119,7 +119,7 @@ Screenshots and images are paths relative to `proof.md` under `assets/` and are 
 
 ## Renderer
 
-`node scripts/render.mjs <P>/proof.md [--out <file>] [--level min|medium|full]` prints the path it wrote. It exits 1 with a line number on a malformed source and prints warnings (missing or invalid assets, `full` without a video) on stderr; the page shows those as missing instead of dropping them, and `full` without a video as a Not yet shown tour above the slides. It reads `progress.md` beside `proof.md` for the read marks (`- chapter <n>: read <date>`). Tests: `node --test 'skills/proof/scripts/*.test.mjs'` from the repo root.
+`node scripts/render.mjs <P>/proof.md [--out <file>] [--level min|medium|full]` prints the path it wrote. It exits 1 with a line number on a malformed source and prints warnings (missing or invalid assets, `full` without a video, a run or request replay holding a `<placeholder>`) on stderr; the page shows those as missing instead of dropping them, and `full` without a video as a Not yet shown tour above the slides. It reads `progress.md` beside `proof.md` for the read marks (`- chapter <n>: read <date>`). Tests: `node --test 'skills/proof/scripts/*.test.mjs'` from the repo root.
 
 ## Comment boxes
 

@@ -321,3 +321,14 @@ test('asset names with spaces render (macOS screenshot names); every other path 
   assert.ok(!warnings.some((w) => w.includes(name)), warnings.join('\n'));
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('a replay with a placeholder is flagged: a run or request argument holding <name> cannot run as written', () => {
+  const warnings = [];
+  const src = '## 1. A\n### 1.1 B\n#### Result\n::: run bb browser-automation run <session> --script x\n```text\nok\n```\n:::\n::: request GET /items/<id> → 200\n```http\nGET /\n```\n:::\n::: run sort < in.txt\n```text\na\n```\n:::\n::: run cat <<EOF\n```text\na\n```\n:::\n';
+  render(src, { baseDir: tmp, warn: (w) => warnings.push(w) });
+  assert.deepEqual(warnings, [
+    'line 4: the replay holds a placeholder (<session>); write it so it runs as written, or as numbered manual steps',
+    'line 9: the replay holds a placeholder (<id>); write it so it runs as written, or as numbered manual steps',
+  ]);
+});
+
