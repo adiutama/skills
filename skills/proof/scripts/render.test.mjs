@@ -270,3 +270,30 @@ test('CLI writes proof.html next to proof.md and fails cleanly on a bad source',
   assert.match(bad.stderr, /line 2: unknown cell type/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('asset names with spaces render (macOS screenshot names); every other path rule still holds', () => {
+  const dir = fs.mkdtempSync(path.join(tmp, 'proof-space-'));
+  fs.mkdirSync(path.join(dir, 'assets'));
+  const jpg = fs.readdirSync(path.join(FIXTURE, 'assets')).find((f) => f.endsWith('.jpg'));
+  const name = 'CleanShot 2026-12-07 at 00.51.46.jpg';
+  fs.copyFileSync(path.join(FIXTURE, 'assets', jpg), path.join(dir, 'assets', name));
+  fs.writeFileSync(path.join(dir, 'secret two.png'), 'x');
+  fs.symlinkSync(path.join(dir, 'secret two.png'), path.join(dir, 'assets', 'out link.png'));
+  assert.equal(assetPath(`assets/${name}`), `assets/${name}`);
+  const warnings = [];
+  const html = render([
+    '## 1. A',
+    `::: screenshot assets/${name}`, 'cell', ':::', '',
+    `![angle](<assets/${name}>)`, '',
+    `![encoded](assets/${name.replace(/ /g, '%20')})`, '',
+    '::: video assets/tour one.mp4', 'cap', ':::', '',
+    '![up](<assets/../../x y.png>)', '',
+    '![dots](assets/%2e%2e/%2e%2e/secret%20two.png)', '',
+    '![link](<assets/out link.png>)', '',
+  ].join('\n'), { baseDir: dir, warn: (w) => warnings.push(w), level: 'min' });
+  assert.equal((html.match(/<img src="data:image\/jpeg;base64,/g) || []).length, 3, 'cell, <angle> and %20 forms all inline the file');
+  assert.match(html, /src="assets\/tour%20one\.mp4"/, 'video src is URL-encoded');
+  assert.equal((html.match(/Invalid path, must be under assets\//g) || []).length, 3, 'escape, encoded escape and symlink stay refused');
+  assert.ok(!warnings.some((w) => w.includes(name)), warnings.join('\n'));
+  fs.rmSync(dir, { recursive: true, force: true });
+});

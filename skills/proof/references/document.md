@@ -115,7 +115,7 @@ Fenced code anywhere is highlighted with Shiki at render time (ts, tsx, js, py, 
 
 ## Assets
 
-Screenshots and images are paths relative to `proof.md` under `assets/` and are inlined into the HTML (past 5 MB in total the renderer downscales them). A video stays a file beside `proof.html`. A path outside `assets/`, a URL, or a file symlinked out of `assets/` renders as an invalid path and is never linked. Save screenshots as JPEG, about the viewport you tested.
+Screenshots and images are paths relative to `proof.md` under `assets/` and are inlined into the HTML (past 5 MB in total the renderer downscales them). A video stays a file beside `proof.html`. Names may contain spaces (a macOS screenshot name such as `CleanShot 2026-12-07 at 00.51.46.png` works as is); in a Markdown image, wrap such a path in angle brackets, `![alt](<assets/a b.png>)`. A path outside `assets/`, a URL, or a file symlinked out of `assets/` renders as an invalid path and is never linked. Save screenshots as JPEG, about the viewport you tested.
 
 ## Renderer
 

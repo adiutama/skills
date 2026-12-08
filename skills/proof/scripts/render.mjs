@@ -105,6 +105,9 @@ export function insideAssets(baseDir, rel) {
   } catch { return false; }
 }
 
+// A Markdown image src as a file path: markdown-it URL-encodes it ("a b" → "a%20b"), so decode it; assetPath then checks the result.
+const srcPath = (src) => { try { return decodeURIComponent(src); } catch { return src; } };
+
 // URL-encode each segment so names like "demo #1.mp4" stay one path.
 const urlPath = (rel) => rel.split('/').map(encodeURIComponent).join('/');
 
@@ -166,7 +169,7 @@ function markdown(images) {
   // Markdown images follow the asset rules too: inlined from assets/, never fetched.
   md.renderer.rules.image = (tokens, idx) => {
     const t = tokens[idx];
-    const arg = t.attrGet('src') || '';
+    const arg = srcPath(t.attrGet('src') || '');
     return imageHtml(images[arg] || { problem: 'invalid' }, arg, t.content);
   };
   const table = md.renderer.rules.table_open || ((tokens, idx, opts, env, self) => self.renderToken(tokens, idx, opts));
@@ -468,7 +471,8 @@ export function render(source, { baseDir = '.', warn = () => {}, level } = {}) {
   const refs = [];
   for (const b of every) {
     if (b.kind === 'cell' && b.type === 'screenshot') refs.push({ arg: b.arg, line: b.line });
-    if (b.kind === 'md') for (const m of b.text.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)>?/g)) refs.push({ arg: m[1], line: b.line });
+    // <angle> form may hold spaces; the bare form ends at whitespace, as in CommonMark.
+    if (b.kind === 'md') for (const m of b.text.matchAll(/!\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))/g)) refs.push({ arg: srcPath(m[1] ?? m[2]), line: b.line });
   }
   const images = loadImages(refs, baseDir, warn);
   const ctx = { md: markdown(images), images, baseDir, warn, tour: false };
