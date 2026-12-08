@@ -2,5 +2,5 @@ policy:
   allow_implicit_invocation: false
 interface:
   display_name: "Proof"
-  short_description: "Prove work against what you wanted, in one private HTML document with feedback boxes"
+  short_description: "Walk the user through finished work in one private HTML document, checked by a fresh agent"
   default_prompt: "Use $proof to prove the work on this branch."
