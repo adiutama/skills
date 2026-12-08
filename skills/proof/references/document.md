@@ -84,7 +84,7 @@ What the checker saw itself, never the author's report of it. Each piece of evid
 | video | `assets/…mp4`, for behaviour a still can't show (a transition, a sequence) |
 
 - **Stamped tree.** Code, runs and screenshots come from the commit in the front matter (the working tree when it says `+dirty`).
-- **Fail without the change** for a code claim: add a temporary worktree at the merge-base, apply only the test files, run the pinning test, remove the worktree; then run it on the stamped tree. Both runs go in one run cell under `--- at base <sha>, test files only ---` and `--- at HEAD <stamp> ---`. The base run counts only when it fails at the asserted behaviour; a pass, or a failure before the assertion (import, setup, compile), means the test doesn't pin the change, and the item goes to Not yet shown unless other evidence shows it. When the test can't exist at the base, say why.
+- **Fail without the change** for a code claim: add a temporary worktree at the merge-base outside the repo folder (`git worktree add --detach <tmp dir> <base sha>`), copy only the changed test files into it from the stamped tree, run the pinning test there, and remove it with `git worktree remove --force <tmp dir>` (a plain remove refuses a checkout with changed files); then run the test on the stamped tree. Both runs go in one run cell under `--- at base <sha>, test files only ---` and `--- at HEAD <stamp> ---`. The base run counts only when it fails at the asserted behaviour; a pass, or a failure before the assertion (import, setup, compile), means the test doesn't pin the change, and the item goes to Not yet shown unless other evidence shows it. When the test can't exist at the base, say why.
 
 ### Not yet shown
 
@@ -119,7 +119,7 @@ Screenshots and images are paths relative to `proof.md` under `assets/` and are 
 
 ## Renderer
 
-`node scripts/render.mjs <P>/proof.md [--out <file>] [--level min|medium|full]` prints the path it wrote. It exits 1 with a line number on a malformed source and prints warnings (missing or invalid assets, `full` without a video) on stderr; the page shows those as missing instead of dropping them. It reads `progress.md` beside `proof.md` for the read marks (`- chapter <n>: read <date>`). Tests: `node --test 'skills/proof/scripts/*.test.mjs'` from the repo root.
+`node scripts/render.mjs <P>/proof.md [--out <file>] [--level min|medium|full]` prints the path it wrote. It exits 1 with a line number on a malformed source and prints warnings (missing or invalid assets, `full` without a video) on stderr; the page shows those as missing instead of dropping them, and `full` without a video as a Not yet shown tour above the slides. It reads `progress.md` beside `proof.md` for the read marks (`- chapter <n>: read <date>`). Tests: `node --test 'skills/proof/scripts/*.test.mjs'` from the repo root.
 
 ## Comment boxes
 
@@ -134,4 +134,4 @@ Overall: <note on the whole proof>
 - **Chapter 2** (Reparse API): <comment>
 ```
 
-Comments are saved in the browser per proof and commit. A pasted message is feedback like any other: record it as in Record (SKILL.md), each point word for word into `feedback.md`, even when recording was off, and analyse nothing until the user says `analyse`.
+Comments are saved in the browser per proof and commit. A pasted message is feedback like any other: record it as in Record (SKILL.md), each point word for word into `feedback.md`. When recording was off it turns it on, and it stays on until the user says a bare "done" or `analyse`; analyse nothing before `analyse`.

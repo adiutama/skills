@@ -408,9 +408,13 @@ export function readChapters(text) {
   return out;
 }
 
+// A slide holds the first two Screens images, else the first two in the chapter's items; never one under Limits & gaps or
+// Not yet shown, where the checker leaves a stale or unverified image.
 const keyScreens = (ch) => {
-  const list = ch.screens.filter((b) => b.kind === 'cell' && b.type === 'screenshot');
-  return (list.length ? list : allBlocks(ch).filter((b) => b.kind === 'cell' && b.type === 'screenshot')).slice(0, 2);
+  const shot = (b) => b.kind === 'cell' && b.type === 'screenshot';
+  const list = ch.screens.filter(shot);
+  const shown = [...ch.intro, ...ch.items.flatMap((it) => [...it.intro, ...it.parts.filter((p) => p.key !== 'not yet shown').flatMap((p) => p.blocks)]), ...ch.found];
+  return (list.length ? list : shown.filter(shot)).slice(0, 2);
 };
 
 function slidesHtml(doc, ctx) {
@@ -478,7 +482,10 @@ export function render(source, { baseDir = '.', warn = () => {}, level } = {}) {
   const ctx = { md: markdown(images), images, baseDir, warn, tour: false };
   let top = '';
   if (lv === 'full' && meta.video) { ctx.tour = true; top = tourHtml(doc, ctx); }
-  else if (lv === 'full') { warn('level full needs a front matter "video:"; showing slides instead'); top = slidesHtml(doc, ctx); }
+  else if (lv === 'full') {
+    warn('level full needs a front matter "video:"; the page says the tour is not yet shown and shows slides');
+    top = `<section class="tour" aria-label="Narrated tour"><div class="part p-not-yet-shown"><p class="plabel">Not yet shown</p><p>The narrated tour: this proof is at level full, but its video has not been made yet. The slides below stand in for it.</p></div></section>\n${slidesHtml(doc, ctx)}`;
+  }
   else if (lv === 'medium' && doc.chapters.length) top = slidesHtml(doc, ctx);
   let read = new Set();
   try { read = readChapters(fs.readFileSync(path.join(baseDir, 'progress.md'), 'utf8')); } catch {}

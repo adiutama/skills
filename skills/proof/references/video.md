@@ -4,7 +4,7 @@ The top of the page depends on the level: `min` has nothing, `medium` a slide de
 
 ## Slides (medium)
 
-The renderer builds the deck itself, with no slide library: one slide per chapter, holding the first two screenshots of its `### Screens` (else the first two in the chapter), its `covers:` line and a link to the chapter. So a good deck comes from good chapters: put the screen that best shows the chapter first in Screens, and make `covers:` one line a reader can take in at a glance.
+The renderer builds the deck itself, with no slide library: one slide per chapter, holding the first two screenshots of its `### Screens` (else the first two in its items, never one under Limits & gaps or Not yet shown), its `covers:` line and a link to the chapter. So a good deck comes from good chapters: put the screen that best shows the chapter first in Screens, and make `covers:` one line a reader can take in at a glance.
 
 ## Video (full)
 
@@ -16,6 +16,10 @@ A narrated tour made from the same scenes as the slides: one or more scenes per 
 4. **Mux** with ffmpeg: H.264 + AAC mp4, the narration placed at each scene's measured start, captions burned in when ffmpeg has the `subtitles` filter, else a soft caption track.
 5. **Look.** The script extracts one frame per scene, mid-scene. Open each (≤ ~10 per video) and check that it shows what its narration says. A frame that doesn't (wrong page, spinner, nothing changed yet) → fix the actions or add a wait, then re-record.
 6. **Chapters.** The script prints each scene's start. Put `video: assets/tour.mp4` in the front matter and each chapter's first scene start as `at: m:ss` under its heading; the page lists them under the player and puts a ▶ seek link on each chapter heading. Keep the scenes file; delete the frames once checked.
+
+## Update
+
+After the work changed, the tour shows the old commit. In `tour.scenes.json`, rewrite the narration and actions of every scene whose chapter has a changed item, add scenes for new screens and drop those for removed ones; leave the other scenes as they are. Then run steps 2–6 again: the recipe records the whole tour in one take, so it re-records every scene, and every chapter's `at:` comes from its new output, not the old one. A level that turned `full` on this update has no scenes file yet: make the tour from step 1.
 
 ## Recipe
 

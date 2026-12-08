@@ -218,9 +218,33 @@ test('levels: min has no deck; medium has one slide per chapter; full has the na
   assert.ok(!full.html.includes('class="deck"'));
   assert.deepEqual(full.warnings, ['video not found: assets/tour.mp4']);
   assert.throws(() => render('## 1. A\n', { baseDir: tmp, level: 'max' }), /level "max"/);
-  const noVideo = [];
-  render('## 1. A\n', { baseDir: tmp, level: 'full', warn: (w) => noVideo.push(w) });
-  assert.deepEqual(noVideo, ['level full needs a front matter "video:"; showing slides instead']);
+});
+
+test('level full with no video says the tour is not yet shown, above the slides that stand in for it', () => {
+  const warnings = [];
+  const src = SOURCE.replace(/^video: .*\n/m, '').replace(/^level: .*\n/m, 'level: full\n');
+  const html = render(src, { baseDir: FIXTURE, warn: (w) => warnings.push(w) });
+  assert.deepEqual(warnings, ['level full needs a front matter "video:"; the page says the tour is not yet shown and shows slides']);
+  const top = html.slice(html.indexOf('</header>'), html.indexOf('id="index"'));
+  assert.match(top, /<section class="tour" aria-label="Narrated tour"><div class="part p-not-yet-shown"><p class="plabel">Not yet shown<\/p><p>The narrated tour: this proof is at level full, but its video has not been made yet\. The slides below stand in for it\.<\/p><\/div><\/section>\s*<section class="deck"/);
+  assert.ok(!html.includes('id="tour"'), 'no player without a video');
+  assert.ok(!/<a [^>]*data-seek/.test(html), 'no seek links without a video');
+});
+
+test('a slide never shows an image the checker moved out of Screens: Limits & gaps and Not yet shown are skipped', () => {
+  const md = (body) => `---\nproof: p\n---\n## 1. Page\ncovers: c\n${body}`;
+  const slide = (src) => {
+    const h = render(src, { baseDir: FIXTURE, level: 'medium' });
+    return h.slice(h.indexOf('id="slide-1"'), h.indexOf('</li>', h.indexOf('id="slide-1"')));
+  };
+  // The stale image was the chapter's only Screens image; the checker left it in Limits & gaps and an item's Not yet shown.
+  const stale = md('### 1.1 Item\n#### Plan\np\n#### Not yet shown\n::: screenshot assets/invoice-42.jpg\nstale: shows the old total\n:::\n### Limits & gaps\n::: screenshot assets/reparse-before.jpg\nstale screen\n:::\n');
+  assert.match(slide(stale), /No screens in this chapter\./);
+  assert.ok(!slide(stale).includes('<img'), 'no stale image on the slide');
+  // A screenshot in an item's Result still feeds the slide when Screens is empty.
+  const fresh = md('### 1.1 Item\n#### Result\n::: screenshot assets/invoice-list.jpg\nthe list now\n:::\n### Limits & gaps\n::: screenshot assets/reparse-before.jpg\nstale\n:::\n');
+  assert.equal((slide(fresh).match(/<img/g) || []).length, 1);
+  assert.match(slide(fresh), /alt="the list now"/);
 });
 
 test('header stamps commit, branch, base, environment and who checked', () => {
