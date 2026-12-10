@@ -96,6 +96,14 @@ test('rev.sh: the short sha when clean; when dirty, a hash of the change that mo
   assert.notEqual(r.stdout.trim(), d4);
 });
 
+test('live-run.md: containers are unsupported and their steps go to Not yet shown; the marker is a record the walk never touches', () => {
+  const md = fs.readFileSync(path.join(SKILL, 'references/live-run.md'), 'utf8');
+  assert.match(md, /\*\*No containers\.\*\* A service that needs a container or a named volume .* is not supported/);
+  assert.match(md, /Start no container; the steps that need that service go to Not yet shown/);
+  assert.ok(!/docker (run|rm|ps|volume)/.test(md), 'no container recipe left');
+  assert.match(md, /marker record carrying `@RUN_ID@`, in a row or table of its own that the walkthrough never edits, hides or deletes/);
+});
+
 test('the checker brief is an interface: every runtime term is filled by the author, each pass starts in a new folder', () => {
   const md = fs.readFileSync(path.join(SKILL, 'references/checker.md'), 'utf8');
   const brief = md.slice(md.indexOf('```markdown\n') + 12, md.indexOf('\n```\n', md.indexOf('```markdown')));
@@ -108,7 +116,11 @@ test('the checker brief is an interface: every runtime term is filled by the aut
   assert.match(brief, /^Browser: +<browser>/m);
   assert.match(brief, /^Live run: +<live>/m);
   assert.match(brief, /replay every step in order/, 'the checker replays the walkthrough on the live run');
-  assert.match(brief, /check command; when it fails, replay nothing on that run/, 'the checker trusts the live run only after its check');
+  assert.match(brief, /run its check command before anything that changes the run \(an item's request, the reset, each walkthrough step\)/, 'check before every change of the live run, items included');
+  assert.match(brief, /When the check fails, change nothing on that run/);
+  assert.match(brief, /"a --from record": no check, reset or touch/, 'a --from record is not checked or reset');
+  assert.match(brief, /"none": nothing to check or reset/);
+  assert.match(brief, /its touch command when you work longer/, 'the checker renews the run');
   assert.match(brief, /Before must match the code at the base <base sha>.*After the stamped tree/, 'Before is checked against the base');
   assert.match(brief, /^Replay: /m);
   assert.ok(!/cp -R <P>\/assets <C>\/assets/.test(brief), 'never copies into an existing assets/');

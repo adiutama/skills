@@ -20,6 +20,12 @@ spawn('sleep', ['300'], { stdio: 'ignore' });
 http.createServer((q, s) => s.end('run ' + process.env.MARK)).listen(Number(process.env.PORT), '127.0.0.1');
 if (process.env.SIDE) http.createServer(() => {}).listen(Number(process.env.SIDE), process.env.SIDE_HOST);`;
 
+// `new` prints shell assignments with single-quoted values.
+const vars = (out) => Object.fromEntries(out.trim().split('\n').map((l) => {
+  const i = l.indexOf('=');
+  return [l.slice(0, i), l.slice(i + 1).replace(/^'|'$/g, '').replace(/'\\''/g, "'")];
+}));
+
 const made = [];
 after(() => { for (const d of made) live('down', path.join(d, 'P')); }); // a failed assertion leaves nothing running
 
@@ -34,7 +40,7 @@ function proof() {
 function up(d, { mark, ttl = 5, side = [] } = {}) {
   const n = live('new', path.join(d, 'P'), '--ttl', String(ttl));
   assert.equal(n.status, 0, n.stderr);
-  const v = Object.fromEntries(n.stdout.trim().split('\n').map((l) => l.split('=')));
+  const v = vars(n.stdout);
   const port = live('port', v.L).stdout.trim();
   const s = live('start', v.L, 'app', '--port', port, '--cwd', d, '--', 'env', `MARK=${mark ?? v.RUN_ID}`, `PORT=${port}`, ...side, process.execPath, 'app.mjs');
   assert.equal(s.status, 0, s.stderr);
@@ -75,7 +81,7 @@ test('a command line that changes after start (env execs, the app sets its title
   const d = proof();
   fs.writeFileSync(path.join(d, 'titled.mjs'), `process.title = 'npm start';\n${APP}`);
   const n = live('new', path.join(d, 'P'));
-  const v = Object.fromEntries(n.stdout.trim().split('\n').map((l) => l.split('=')));
+  const v = vars(n.stdout);
   const port = live('port', v.L).stdout.trim();
   const s = live('start', v.L, 'app', '--port', port, '--cwd', d, '--', 'env', `MARK=${v.RUN_ID}`, `PORT=${port}`, process.execPath, 'titled.mjs');
   assert.equal(s.status, 0, s.stderr);
@@ -190,4 +196,158 @@ test('a process on a recorded port or pid without the recorded identity is neith
   process.kill(-fake.pid, 'SIGKILL');
   await new Promise((res) => fake.on('exit', res));
   assert.equal(r.run().status, 'stopped');
+});
+
+// ---------- round 2 ----------
+
+test('(1) identity is checked again right before every signal: a listener pid reused after SIGTERM gets no SIGKILL', async () => {
+  const { stopProc } = await import(LIVE);
+  // The leader ignores SIGTERM; the listener dies on it and its pid is at once reused by a stranger.
+  const table = new Map([
+    [100, { pid: 100, pgid: 100, lstart: 'Thu Dec 10 12:00:00 2026', cmd: 'npm start' }],
+    [101, { pid: 101, pgid: 100, lstart: 'Thu Dec 10 12:00:00 2026', cmd: 'node server.js' }],
+  ]);
+  const sent = [];
+  const fake = {
+    ident: (pid) => table.get(pid) ?? null,
+    groupMembers: (pgid) => [...table.values()].filter((p) => p.pgid === pgid).map((p) => p.pid),
+    kill: (pid, sig) => {
+      sent.push(`${pid} ${sig}`);
+      if (pid === 101 && sig === 'SIGTERM') table.set(101, { pid: 101, pgid: 900, lstart: 'Thu Dec 10 12:00:03 2026', cmd: 'someone else' });
+      if (sig === 'SIGKILL') table.delete(pid);
+    },
+    pause: () => {},
+  };
+  const p = { name: 'app', pid: 100, pgid: 100, lstart: 'Thu Dec 10 12:00:00 2026', cmd: 'npm start',
+    listener: { pid: 101, lstart: 'Thu Dec 10 12:00:00 2026', cmd: 'node server.js' } };
+  const left = []; const notes = [];
+  stopProc(p, left, notes, fake);
+  assert.deepEqual(sent, ['100 SIGTERM', '101 SIGTERM', '100 SIGKILL']);
+  assert.equal(table.get(101).cmd, 'someone else', 'the stranger was never signalled');
+  assert.deepEqual(left, []);
+});
+
+// An app whose command line changes on SIGUSR2, after it was recorded and found ready.
+const RETITLE = `process.on('SIGUSR2', () => { process.title = 'renamed by itself'; });\n${APP}`;
+
+test('(2) while anything of the run is left running, teardown deletes nothing; the retry cleans up', async () => {
+  const d = proof();
+  fs.writeFileSync(path.join(d, 'app.mjs'), RETITLE);
+  const r = up(d);
+  assert.equal(live('ready', r.L, 'app', '--path', '/', '--marker', r.RUN_ID).status, 0);
+  fs.mkdirSync(path.join(r.L, 'data')); fs.writeFileSync(path.join(r.L, 'data/app.db'), 'x');
+  const app = r.run().procs[1];
+  process.kill(app.pid, 'SIGUSR2');
+  await sleep(200);
+  const dn = live('down', r.L);
+  assert.equal(dn.status, 1);
+  assert.match(dn.stdout, /partial[\s\S]*command line is now "renamed by itself"[\s\S]*files kept; retry/);
+  assert.ok(alive(app.pid), 'not signalled: it no longer matches the record');
+  for (const f of ['data/app.db', 'app.log', 'url']) assert.ok(fs.existsSync(path.join(r.L, f)), `${f} kept`);
+  assert.ok(fs.existsSync(r.SOCK), 'socket dir kept');
+  assert.equal(fs.readlinkSync(path.join(d, 'P/live/current')), r.RUN_ID, 'current kept');
+  process.kill(-app.pgid, 'SIGKILL'); // the user stops it by hand
+  while (group(app.pgid).length) await sleep(50);
+  assert.equal(live('down', r.L).status, 0);
+  assertGone(r);
+  assert.ok(!fs.existsSync(path.join(r.L, 'data')), 'data removed on the retry');
+});
+
+test('(3) nothing but teardown writes a run once it is stopping or stopped, and the guard takes over an abandoned teardown', async () => {
+  const d = proof();
+  const r = up(d);
+  assert.equal(live('down', r.L).status, 0);
+  const before = fs.readFileSync(path.join(r.L, 'run.json'), 'utf8');
+  for (const args of [['port', r.L], ['start', r.L, 'late', '--', 'sleep', '30'], ['ready', r.L, 'app'], ['touch', r.L]]) {
+    const x = live(...args);
+    assert.notEqual(x.status, 0, args[0]);
+    assert.match(x.stderr, /is stopped|no process named|no live run/, args[0]);
+  }
+  assert.equal(fs.readFileSync(path.join(r.L, 'run.json'), 'utf8'), before, 'the stopped record is untouched');
+
+  // A teardown that died mid-way: status stopping, lock owner gone, app still up.
+  const d2 = proof();
+  const r2 = up(d2);
+  assert.equal(live('ready', r2.L, 'app').status, 0);
+  const gone = spawnSync('sh', ['-c', 'echo $$'], { encoding: 'utf8' }).stdout.trim(); // a pid that has exited
+  fs.writeFileSync(path.join(r2.L, '.down.lock'), `${gone} Thu Jan 1 00:00:00 1970`);
+  const run = r2.run(); run.status = 'stopping'; fs.writeFileSync(path.join(r2.L, 'run.json'), JSON.stringify(run));
+  for (let i = 0; i < 100 && r2.run().status !== 'stopped'; i++) await sleep(100);
+  assertGone(r2);
+  assert.match(fs.readFileSync(path.join(r2.L, 'run.json'), 'utf8'), /"status": "stopped"/);
+});
+
+// ---------- the up.sh template from live-run.md, run as written ----------
+
+const TEMPLATE = (() => {
+  const md = fs.readFileSync(path.join(path.dirname(LIVE), '../references/live-run.md'), 'utf8');
+  return md.slice(md.indexOf('```sh\n') + 6, md.indexOf('\n```', md.indexOf('```sh\n')));
+})();
+
+// A git repo with a SQLite app the recipe fits, in a folder whose path has spaces.
+function recipe() {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'live test '));
+  made.push(base);
+  const repo = path.join(base, 'my app'); const P = path.join(base, 'P');
+  fs.mkdirSync(repo); fs.mkdirSync(path.join(P, 'live'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ type: 'module', scripts: { migrate: 'node migrate.mjs', start: 'node server.mjs' } }));
+  fs.writeFileSync(path.join(repo, 'migrate.mjs'), `import { DatabaseSync } from 'node:sqlite';
+new DatabaseSync(process.env.DB_PATH).exec('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE proof_run (id TEXT)');`);
+  fs.writeFileSync(path.join(repo, 'server.mjs'), `import http from 'node:http'; import { DatabaseSync } from 'node:sqlite';
+const db = new DatabaseSync(process.env.DB_PATH);
+http.createServer((q, s) => s.end(JSON.stringify({ items: db.prepare('SELECT * FROM items').all(), run: db.prepare('SELECT id FROM proof_run').all() })))
+  .listen(Number(process.env.PORT), '127.0.0.1');`);
+  spawnSync('sh', ['-c', 'git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm app'], { cwd: repo });
+  const rev = spawnSync('sh', [path.join(path.dirname(LIVE), 'rev.sh')], { cwd: repo, encoding: 'utf8' }).stdout.trim();
+  // The marker has a table of its own; the walk only touches items.
+  fs.writeFileSync(path.join(P, 'live/seed.sql'), "BEGIN; DELETE FROM items; DELETE FROM proof_run;\nINSERT INTO items VALUES (1, 'Test item');\nINSERT INTO proof_run VALUES ('@RUN_ID@');\nCOMMIT;\n");
+  const fill = { '<skill dir>': path.resolve(path.dirname(LIVE), '..'), '<P>': P, '<repo path>': repo, '<rev>': rev, '<slug>': 'demo' };
+  const sh = TEMPLATE.replace(/<skill dir>|<P>|<repo path>|<rev>|<slug>/g, (m) => fill[m]);
+  assert.ok(!/<[a-z ]+>/.test(sh), 'every placeholder filled');
+  fs.writeFileSync(path.join(P, 'live/up.sh'), sh);
+  return { P, repo, upsh: path.join(P, 'live/up.sh') };
+}
+
+test('(4) the up.sh template and the output of new work from paths with spaces', () => {
+  const { P, upsh } = recipe();
+  const u = spawnSync('sh', [upsh], { encoding: 'utf8' });
+  assert.equal(u.status, 0, u.stdout + u.stderr);
+  const url = u.stdout.trim().split('\n').pop();
+  assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const L = fs.realpathSync(path.join(P, 'live/current'));
+  assert.ok(L.includes(' '), 'the run folder has a space in its path');
+  assert.equal(live('check', P).status, 0);
+  assert.equal(live('down', P).status, 0);
+  const run = JSON.parse(fs.readFileSync(path.join(L, 'run.json'), 'utf8'));
+  assertGone({ L, SOCK: run.sock, port: run.ports[0], run: () => JSON.parse(fs.readFileSync(path.join(L, 'run.json'), 'utf8')) });
+});
+
+test('(W7) the walk may change every other row: the marker sits in its own table, so check still passes', () => {
+  const { P, upsh } = recipe();
+  assert.equal(spawnSync('sh', [upsh]).status, 0);
+  const db = path.join(P, 'live/current/data/app.db');
+  const sql = (q) => spawnSync('sqlite3', [db, q], { encoding: 'utf8' });
+  assert.equal(sql("UPDATE items SET name = 'renamed'; INSERT INTO items VALUES (2, 'new'); DELETE FROM items WHERE id = 1;").status, 0);
+  assert.equal(live('check', P).status, 0, 'other rows changed, marker untouched');
+  assert.equal(spawnSync('sh', ['-c', `sqlite3 "${db}" < "${path.join(P, 'live/current/seed.sql')}"`]).status, 0, 'reset');
+  assert.equal(live('check', P).status, 0, 'reset puts the marker back with this run id');
+  sql('DELETE FROM proof_run;');
+  const ck = live('check', P);
+  assert.equal(ck.status, 1, 'a walk that touches the marker record breaks every later check');
+  assert.match(ck.stderr, /without the run marker/);
+  live('down', P);
+});
+
+test('(W8) the run time is renewable: check and touch push the expiry, and without them the guard tears down', async () => {
+  const d = proof();
+  const r = up(d, { ttl: 0.03 }); // 1.8 s
+  assert.equal(live('ready', r.L, 'app', '--path', '/', '--marker', r.RUN_ID).status, 0);
+  for (let i = 0; i < 8; i++) { // 4 s, past two expiries
+    assert.equal(live(i % 2 ? 'touch' : 'check', r.L).status, 0, `renewed at ${i}`);
+    await sleep(500);
+  }
+  assert.equal(r.run().status, 'running', 'still up while renewed');
+  assert.equal(live('touch', r.L, '--ttl', '0.02').status, 0);
+  for (let i = 0; i < 60 && r.run().status !== 'stopped'; i++) await sleep(100);
+  assertGone(r);
 });

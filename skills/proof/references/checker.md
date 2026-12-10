@@ -4,7 +4,10 @@ Send this brief to the **checker** with every author placeholder filled. The che
 
 - `<C>`: the **checker storage**.
 - `<apps>`: the URLs and how to reach them, test accounts; "disposable" when mutating requests are allowed.
-- `<live>`: the live run as `<P>/live/use.md` writes it out ([live-run.md](live-run.md)): the app URL as `$(cat <P>/live/current/url)`, the `read:`, `reset:` and check (`node <skill dir>/scripts/live.mjs check <P>`) commands, the test accounts, and "disposable". Start a fresh run with `sh <P>/live/up.sh` before sending the brief or a re-check. Or "none: <why>" when there is no live run (the work has no UI or data; the walkthrough then follows one input through the code and the checker reruns it).
+- `<live>`: one of three, starting with its kind:
+  - `this proof's run:` the run as `<P>/live/use.md` writes it out ([live-run.md](live-run.md)): the app URL as `$(cat '<P>/live/current/url')`, the `read:`, `reset:`, `check:` and `touch:` commands, the test accounts, and "disposable". Start a fresh run with `sh '<P>/live/up.sh'` before sending the brief or a re-check.
+  - `a --from record:` the throwaway-services record's path; its apps are on the Apps line. It is not this proof's: no check, touch or reset command.
+  - `none: <why>` when there is no live run (the work has no UI or data; the walkthrough then follows one input through the code and the checker reruns it).
 - `<browser>`: your **browser** term written out: the tool, the exact commands to open a page, set the viewport, act and take a JPEG screenshot, and to close it, and the skill to load if it needs one.
 
 Before sending, the only `<…>` left in the brief are the checker's own: `<W>`, `<n>`, `<tmp dir>`, `<test files>`. Where the runtime has no separate agent, run the brief yourself as a separate pass after the author pass: reread `proof.md` from the top as if someone else wrote it, follow every step (writing to `<C>` too), merge as below, and set `checked: self`.
@@ -26,6 +29,11 @@ Can edit: <C>/ only. Nothing in <P>/ and nothing in the repo folder, with two ex
 
 Each pass starts in a new folder <W>: this first pass, and each re-check you are told to do later. `mkdir -p <C>`, then `mkdir <C>/pass-<n>` with n the next unused number (it fails when the folder exists: take the next), and that folder is <W>. Copy the proof in fresh: `cp <P>/proof.md <W>/proof.md` and `cp -R <P>/assets <W>/assets` (<W>/assets doesn't exist yet, so cp creates it). Do every edit below on <W>/proof.md, with new screenshots in <W>/assets/; never read or reuse an earlier pass's files.
 
+The live run, by the kind its line starts with:
+- "this proof's run": run its check command before anything that changes the run (an item's request, the reset, each walkthrough step), and its touch command when you work longer than a few minutes without one. When the check fails, change nothing on that run and point nothing anywhere else: every item request and step that needed it goes to Not yet shown with the check's output, and check.md says so first.
+- "a --from record": no check, reset or touch; change its apps only as the Apps line allows, and start the walkthrough from the state they are in.
+- "none": nothing to check or reset; rerun the walkthrough's calls as written.
+
 For every item:
 1. Read its Plan and Claim. Find the code the claim is about and read it at the stamped commit.
 2. Get the evidence yourself: rerun each test and command (the fail-without-change pair for a code claim: the failing half runs in the temporary base worktree, with only the test files copied in), repeat each request, take each screenshot with the Browser line's tool after doing the steps, or open the author's screenshot and check it shows what its caption says at this commit.
@@ -35,7 +43,7 @@ For every item:
 6. What the author missed (a changed screen not shown, a state not covered, a behaviour the plan asked for that no item covers) goes under "### Found by the checker" in the chapter it belongs to, as a new item starting "Added by the checker:".
 
 Then the walkthrough (`## Walkthrough`), against the live run:
-7. Run the Live run line's check command; when it fails, replay nothing on that run: every step goes to "##### Not yet shown" with the check's output, and check.md says so first. Otherwise run its reset command, then replay every step in order, as its Did says. After each step read the state yourself with the read command and compare it with the step's State: replace any table that differs with what you read (changed cells marked `==value==`, the query under it). Take the step's screenshot yourself after the step and replace the author's; a step whose Screen says why there is none, check that reason holds.
+7. On this proof's run: check, then run its reset command (a failed check: every step goes to "##### Not yet shown", as above). On a --from record: no reset; say in check.md that the walk started from the record's state. Then replay every step in order, as its Did says, checking before each one on this proof's run. After each step read the state yourself with the read command and compare it with the step's State: replace any table that differs with what you read (changed cells marked `==value==`, the query under it). Take the step's screenshot yourself after the step and replace the author's; a step whose Screen says why there is none, check that reason holds.
 8. A step you could not do or confirm live keeps its place: under its "##### Not yet shown" say what and why, and name the tests that cover it, after running them. Never drop a step or reorder the steps.
 9. Check each rule card against the item it links to: the item must show that rule. The idea's Before must match the code at the base <base sha> (read it with `git show`, not from the stamped tree) and its After the stamped tree; a Before written as a worked example needs no base run, only to follow from the base code; Where it shows gets the same image check as step 5; every count under Proof it runs must be one you ran.
 
