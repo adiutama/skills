@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const LIVE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'live.mjs');
 const live = (...a) => spawnSync(process.execPath, [LIVE, ...a], { encoding: 'utf8' });
+const liveEnv = (env, ...a) => spawnSync(process.execPath, [LIVE, ...a], { encoding: 'utf8', env: { ...process.env, ...env } });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const listening = (port) => spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' }).stdout.trim();
@@ -37,8 +38,8 @@ function proof() {
   return d;
 }
 
-function up(d, { mark, ttl = 5, side = [] } = {}) {
-  const n = live('new', path.join(d, 'P'), '--ttl', String(ttl));
+function up(d, { mark, ttl = 5, side = [], env = {} } = {}) {
+  const n = liveEnv(env, 'new', path.join(d, 'P'), '--ttl', String(ttl));
   assert.equal(n.status, 0, n.stderr);
   const v = vars(n.stdout);
   const port = live('port', v.L).stdout.trim();
@@ -338,16 +339,114 @@ test('(W7) the walk may change every other row: the marker sits in its own table
   live('down', P);
 });
 
-test('(W8) the run time is renewable: check and touch push the expiry, and without them the guard tears down', async () => {
+test('(W8, N7) the run time is renewable: check and touch push the expiry, and without them the guard tears down', async () => {
   const d = proof();
-  const r = up(d, { ttl: 0.03 }); // 1.8 s
+  const clockFile = path.join(d, 'clock'); // milliseconds added to the clock of every live.mjs started with it
+  const env = { PROOF_LIVE_CLOCK_FILE: clockFile, PROOF_LIVE_TICK_MS: '50' };
+  const at = (min) => fs.writeFileSync(clockFile, String(min * 60e3));
+  at(0);
+  const r = up(d, { ttl: 60, env });
   assert.equal(live('ready', r.L, 'app', '--path', '/', '--marker', r.RUN_ID).status, 0);
-  for (let i = 0; i < 8; i++) { // 4 s, past two expiries
-    assert.equal(live(i % 2 ? 'touch' : 'check', r.L).status, 0, `renewed at ${i}`);
-    await sleep(500);
+  at(50); assert.equal(liveEnv(env, 'check', r.L).status, 0); // renews to 110
+  at(100); assert.equal(liveEnv(env, 'touch', r.L).status, 0); // renews to 160
+  at(150); await sleep(300);
+  assert.equal(r.run().status, 'running', 'still up at 150 min: renewed twice');
+  at(161);
+  for (let i = 0; i < 60 && r.run().status !== 'stopped'; i++) await sleep(50);
+  assertGone(r);
+});
+
+// ---------- round 4 ----------
+
+const fakeSys = (rows, onKill = () => {}) => {
+  const table = new Map(rows.map((r) => [r.pid, r]));
+  const sent = [];
+  return { table, sent, sys: {
+    ident: (pid) => table.get(pid) ?? null,
+    groupMembers: (pgid) => [...table.values()].filter((p) => p.pgid === pgid).map((p) => p.pid),
+    kill: (pid, sig) => { sent.push(`${pid} ${sig}`); onKill(table, pid, sig); },
+    pause: () => {},
+  } };
+};
+const T0 = 'Thu Dec 10 12:00:00 2026';
+
+test('(R5) a target that changes its command line on SIGTERM and keeps running counts as alive: no SIGKILL, left, so the data stays', async () => {
+  const { stopProc } = await import(LIVE);
+  const f = fakeSys([{ pid: 100, pgid: 100, lstart: T0, cmd: 'node server.js' }],
+    (t, pid, sig) => { if (sig === 'SIGTERM') t.set(pid, { ...t.get(pid), cmd: 'server: shutting down' }); });
+  const left = [];
+  stopProc({ name: 'app', pid: 100, pgid: 100, lstart: T0, cmd: 'node server.js' }, left, [], f.sys);
+  assert.deepEqual(f.sent, ['100 SIGTERM'], 'not confirmed any more, so never SIGKILLed');
+  assert.equal(left.length, 1);
+  assert.match(left[0], /still running but changed its command line or process group while stopping/);
+});
+
+test('(R6) a group member is signalled only while its own group is the recorded one; our child only while unreaped', async () => {
+  const { stopProc, stopOwnChild } = await import(LIVE);
+  // groupMembers listed 42, but by the time it is read its group is 42, not 100 (it left, or the pid is someone else's).
+  const f = fakeSys([{ pid: 100, pgid: 100, lstart: T0, cmd: 'npm start' }],
+    (t, pid) => { if (pid === 100) t.delete(100); });
+  const members = f.sys.groupMembers;
+  f.sys.groupMembers = (pgid) => (pgid === 100 && f.table.has(100) ? [...members(pgid), 42] : members(pgid));
+  f.table.set(42, { pid: 42, pgid: 42, lstart: T0, cmd: 'someone else' });
+  stopProc({ name: 'app', pid: 100, pgid: 100, lstart: T0, cmd: 'npm start' }, [], [], f.sys);
+  assert.ok(!f.sent.some((x) => x.startsWith('42 ')), `42 never signalled (${f.sent})`);
+
+  // stopOwnChild: reaped after SIGTERM → no SIGKILL; still unreaped → SIGKILL to its group.
+  for (const [reapOnTerm, want] of [[true, ['-7 SIGTERM']], [false, ['-7 SIGTERM', '-7 SIGKILL']]]) {
+    const child = { pid: 7, exitCode: null, signalCode: null };
+    const sent = [];
+    await stopOwnChild(child, { kill: (pid, sig) => { sent.push(`${pid} ${sig}`); if (sig === 'SIGKILL' || reapOnTerm) child.signalCode = sig; }, wait: async () => {} });
+    assert.deepEqual(sent, want);
   }
-  assert.equal(r.run().status, 'running', 'still up while renewed');
-  assert.equal(live('touch', r.L, '--ttl', '0.02').status, 0);
-  for (let i = 0; i < 60 && r.run().status !== 'stopped'; i++) await sleep(100);
+});
+
+test('(R7) concurrent writers never crash on the lock, and an entry that never got its identity keeps the run partial via its pid file', async () => {
+  const d = proof();
+  const r = up(d);
+  const runs = Array.from({ length: 24 }, () => new Promise((res) => {
+    const c = spawn(process.execPath, [LIVE, 'touch', r.L], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = ''; c.stderr.on('data', (x) => (err += x)); c.on('exit', (code) => res({ code, err }));
+  }));
+  for (const x of await Promise.all(runs)) assert.equal(x.code, 0, x.err);
+  assert.ok(!fs.readdirSync(r.L).some((f) => f.startsWith('.state.lock')), 'no lock left behind');
+
+  // A start that died after spawning: entry without pid, but the child's pid file is there and it runs.
+  const orphan = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  const run = r.run(); run.procs.push({ name: 'late', argv: ['sleep', '30'], cwd: d, status: 'starting', port: null, log: path.join(r.L, 'late.log') });
+  fs.writeFileSync(path.join(r.L, 'run.json'), JSON.stringify(run));
+  fs.writeFileSync(path.join(r.L, 'late.pid'), `${orphan.pid}\n`);
+  fs.mkdirSync(path.join(r.L, 'data')); fs.writeFileSync(path.join(r.L, 'data/app.db'), 'x');
+  const dn = live('down', r.L);
+  assert.equal(dn.status, 1);
+  assert.match(dn.stdout, /late: started but never recorded with its identity; pid \d+/);
+  assert.ok(alive(orphan.pid), 'not signalled');
+  assert.ok(fs.existsSync(path.join(r.L, 'data/app.db')), 'data kept');
+  process.kill(-orphan.pid, 'SIGKILL');
+  await new Promise((res) => orphan.on('exit', res));
+  assert.equal(live('down', r.L).status, 0, 'the retry settles it');
+});
+
+test('(R8) the guard decides expiry again under the lock: a renewal that wins the race keeps the run', async () => {
+  const d = proof();
+  const clockFile = path.join(d, 'clock');
+  const env = { PROOF_LIVE_CLOCK_FILE: clockFile, PROOF_LIVE_TICK_MS: '50' };
+  fs.writeFileSync(clockFile, '0');
+  const r = up(d, { ttl: 60, env });
+  assert.equal(live('ready', r.L, 'app').status, 0);
+  // Hold the record lock as a renewal would, let the guard see an old expiry, renew, then release.
+  const lockF = path.join(r.L, '.state.lock');
+  const lstart = spawnSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8' }).stdout.trim().split(/\s+/).join(' ');
+  fs.writeFileSync(lockF, `${process.pid} ${lstart}`, { flag: 'wx' });
+  fs.writeFileSync(clockFile, String(61 * 60e3)); // past the 60 min expiry
+  await sleep(400); // the guard has seen it and waits for the lock
+  const run = r.run(); run.expires = new Date(Date.now() + 121 * 60e3).toISOString();
+  fs.writeFileSync(path.join(r.L, 'run.json'), JSON.stringify(run));
+  fs.rmSync(lockF);
+  await sleep(500);
+  assert.equal(r.run().status, 'running', 'the renewal won');
+  assert.ok(alive(r.run().procs[0].pid), 'the guard keeps guarding');
+  assert.ok(alive(r.run().procs[1].pid), 'the app keeps running');
+  live('down', r.L);
   assertGone(r);
 });
