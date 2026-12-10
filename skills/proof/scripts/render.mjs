@@ -894,7 +894,7 @@ video{width:100%}
 .missing{color:var(--open);font-weight:600}
 .table{overflow-x:auto;max-width:100%}
 table{border-collapse:collapse;font-size:13.5px;margin:10px 0}
-th,td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}
+th,td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top;overflow-wrap:break-word;word-break:normal}
 .comment{margin:10px 0 0}
 .ctoggle{border:0;padding:0;color:var(--muted);font-size:12px;text-decoration:underline dotted}
 .comment.has .ctoggle{color:var(--accent);font-weight:600}
@@ -925,7 +925,7 @@ mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 3px;font-w
 .step h4{font-size:15px;margin:2px 0 4px}
 .scount{margin:4px 0 0;font-size:12px;color:var(--muted)}
 .sbody{display:grid;grid-template-columns:minmax(0,1fr);gap:4px 16px}
-@media (min-width:760px){.sbody{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media (min-width:760px){.sbody{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}}
 .spart>.plabel{margin-top:10px}
 .s-rule{margin:10px 0 0;padding:2px 10px 4px;border-left:3px solid var(--accent);background:var(--soft);border-radius:0 6px 6px 0}
 .s-rule>.plabel{margin-top:6px}
