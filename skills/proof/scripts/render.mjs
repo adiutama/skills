@@ -592,7 +592,11 @@ function walkHtml(w, ctx) {
   const steps = record.parts;
   const chips = steps.map((st) => `<a href="#step-${st.n}">${st.n}. ${ctx.md.renderInline(st.title)}</a>`).join('');
   const where = get('where');
-  const shots = where.intro.filter((b) => b.kind === 'cell');
+  // A gallery tile is a cell and the prose after it (its replay); prose before the first cell stays above the gallery.
+  const first = where.intro.findIndex((b) => b.kind === 'cell');
+  const lead = first < 0 ? where.intro : where.intro.slice(0, first);
+  const tiles = [];
+  for (const b of first < 0 ? [] : where.intro.slice(first)) (b.kind === 'cell' ? tiles.push([b]) : tiles[tiles.length - 1].push(b));
   const rules = get('rules');
   const cards = rules.parts.map((c) => `<div class="rcard"><p class="rname">${ctx.md.renderInline(c.title)}</p>${blocksHtml(c.blocks, ctx)}</div>`).join('');
   const side = (s) => `<div class="panel" id="${WALK_ID[s.key]}-box"><h3 id="${WALK_ID[s.key]}">${ctx.md.renderInline(s.title)}${seekHtml(s.meta.at, ctx)}</h3>${blocksHtml(s.intro, ctx)}</div>`;
@@ -601,8 +605,8 @@ function walkHtml(w, ctx) {
 ${blocksHtml(w.intro, ctx)}
 <section class="wsec idea">${head(idea)}<div class="two">${panel('before')}${panel('after')}</div>${ip('what it means') ? `<div class="means">${blocksHtml(ip('what it means').blocks, ctx)}</div>` : ''}</section>
 <section class="wsec stepper">${head(record)}<nav class="stepnav" aria-label="Steps">${chips}</nav><ol class="steps">${steps.map((st) => stepHtml(st, steps.length, ctx)).join('\n')}</ol><p class="stepbtns" hidden><button type="button" data-go="-1">← Back</button> <span class="stepcount">Step 1 of ${steps.length}</span> <button type="button" data-go="1">Next →</button></p></section>
-<section class="wsec where"><h3 id="wt-where">${ctx.md.renderInline(where.title)}${seekHtml(where.meta.at, ctx)}</h3>${blocksHtml(where.intro.filter((b) => b.kind === 'md'), ctx)}${shots.length ? `<div class="gallery">${blocksHtml(shots, ctx)}</div>` : ''}</section>
-<section class="wsec rules">${head(rules)}<div class="rules">${cards}</div></section>
+<section class="wsec where"><h3 id="wt-where">${ctx.md.renderInline(where.title)}${seekHtml(where.meta.at, ctx)}</h3>${blocksHtml(lead, ctx)}${tiles.length ? `<div class="gallery">${tiles.map((t) => `<div class="tile">${blocksHtml(t, ctx)}</div>`).join('')}</div>` : ''}</section>
+<section class="wsec rules">${head(rules)}<div class="rcards">${cards}</div></section>
 <section class="wsec two">${side(get('not'))}${side(get('runs'))}</section>
 ${commentBox('Walkthrough', 'the walkthrough as a whole')}
 <nav class="chend"><a href="#index">Index and chapters ↓</a></nav>
@@ -935,8 +939,9 @@ mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 3px;font-w
 .stepbtns[hidden]{display:none}
 .stepbtns button:disabled{opacity:.4;cursor:default}
 .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.gallery .tile{min-width:0;font-size:13.5px}
 .gallery .shot{margin:0}
-.rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.rcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
 .rcard{border:1px solid var(--line);border-radius:8px;padding:4px 12px 8px;font-size:14px;min-width:0}
 .rname{font-weight:600;margin:8px 0 2px}
 .wlink{font-size:13.5px;margin:12px 0 0}

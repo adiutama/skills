@@ -351,8 +351,13 @@ test('walkthrough: the five parts render in order at the top, ids in place, and 
   const at = order.map((s) => w.indexOf(s));
   assert.ok(at.every((x) => x >= 0), `missing: ${order.filter((_, k) => at[k] < 0)}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at, 'in order');
+  assert.match(w, /<section class="wsec rules"><h3 id="wt-rules">The rules<\/h3><div class="rcards"><div class="rcard">/, 'the heading sits above the card grid, not in it');
+  assert.ok(!/(^|\})\.rules\{/.test(renderFixture().html.match(/<style>([\s\S]*?)<\/style>/)[1]), 'no grid on the section itself');
   assert.match(w, /<section class="wsec two"><div class="panel" id="wt-not-box">.*<div class="panel" id="wt-runs-box">/s, 'Not in this change beside Proof it runs');
   assert.equal((w.match(/<figure class="shot">/g) || []).length, 2 + 2, 'two step screens and two in the gallery');
+  // Each gallery tile keeps a screen with the prose after it (its replay); prose before the first screen stays above.
+  const g = render(MIN_WALK({ where: '### Where it shows\nLead line.\n::: screenshot assets/a.jpg\ncap a\n:::\n1. replay a\n::: screenshot assets/b.jpg\ncap b\n:::\n' }), { baseDir: tmp, warn: () => {} });
+  assert.match(g, /<h3 id="wt-where">Where it shows<\/h3><p>Lead line\.<\/p>\n<div class="gallery"><div class="tile"><figure class="shot">[\s\S]*?cap a[\s\S]*?<ol>\n<li>replay a<\/li>\n<\/ol>\n<\/div><div class="tile"><figure class="shot">[\s\S]*?cap b/);
   // The source decides nothing about order: a section out of place, missing or unknown is an error with its line.
   assert.throws(() => parse(MIN_WALK({ idea: '', where: '### Where it shows\nx\n### The idea\n#### Before\nb\n#### After\na\n' })), /line \d+: "### The idea" is out of order/);
   assert.throws(() => parse(MIN_WALK({ not: '' })), /line 1: the walkthrough has no "### Not in this change"/);
