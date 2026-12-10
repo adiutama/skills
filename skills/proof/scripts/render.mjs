@@ -17,8 +17,19 @@ try {
   process.exit(1);
 }
 
-export const CELL_TYPES = ['code', 'run', 'request', 'screenshot', 'video', 'diagram'];
+export const CELL_TYPES = ['code', 'run', 'request', 'screenshot', 'video', 'diagram', 'state'];
 export const PARTS = { plan: 'Plan', claim: 'Claim', result: 'Result', 'not yet shown': 'Not yet shown', changed: 'Changed from the plan' };
+// The walkthrough's sections, in the only order they may appear.
+export const WALK = [
+  { key: 'idea', title: /^the idea$/i, name: 'The idea' },
+  { key: 'record', title: /^one (record|input),? step by step$/i, name: 'One record, step by step' },
+  { key: 'where', title: /^where it shows$/i, name: 'Where it shows' },
+  { key: 'rules', title: /^the rules$/i, name: 'The rules' },
+  { key: 'not', title: /^not in this change$/i, name: 'Not in this change' },
+  { key: 'runs', title: /^proof it runs$/i, name: 'Proof it runs' },
+];
+export const IDEA_PARTS = { before: 'Before', after: 'After', 'what it means': 'What it means' };
+export const STEP_PARTS = { did: 'Did', state: 'State after', rule: 'Rule', screen: 'Screen', 'not yet shown': 'Not yet shown' };
 export const LEVELS = ['min', 'medium', 'full'];
 const COLLAPSE_AFTER = 30;
 const IMAGE_BUDGET = 5 * 1024 * 1024;
@@ -172,6 +183,21 @@ function markdown(images) {
     const arg = srcPath(t.attrGet('src') || '');
     return imageHtml(images[arg] || { problem: 'invalid' }, arg, t.content);
   };
+  // ==value== marks what a step changed (state tables, the idea's before/after): no space just inside the marks.
+  md.inline.ruler.before('emphasis', 'changed', (state, silent) => {
+    const { src, pos } = state;
+    if (src.charCodeAt(pos) !== 0x3d || src.charCodeAt(pos + 1) !== 0x3d) return false;
+    const end = src.indexOf('==', pos + 2);
+    const inner = end > pos + 2 ? src.slice(pos + 2, end) : '';
+    if (!inner || /^\s|\s$/.test(inner)) return false;
+    if (!silent) {
+      state.push('mark_open', 'mark', 1);
+      state.push('text', '', 0).content = inner;
+      state.push('mark_close', 'mark', -1);
+    }
+    state.pos = end + 2;
+    return true;
+  });
   const table = md.renderer.rules.table_open || ((tokens, idx, opts, env, self) => self.renderToken(tokens, idx, opts));
   md.renderer.rules.table_open = (...a) => `<div class="table">${table(...a)}`;
   md.renderer.rules.table_close = () => '</table></div>';
@@ -209,15 +235,31 @@ export function fences(body) {
   return { blocks, text: text.join('\n').trim() };
 }
 
-// proof.md → { meta, preface, abstract, since, chapters[] }. Throws ProofError with a line number on a malformed source.
+// `key: value` lines right under a heading (blank lines before them allowed); returns the last line index they used.
+function keyLines(lines, i, keys, into) {
+  let j = i + 1;
+  while (j < lines.length && !lines[j].trim()) j++;
+  while (j < lines.length) {
+    const m = lines[j].match(new RegExp(`^(${keys})\\s*:\\s*(.+)$`, 'i'));
+    if (!m) break;
+    into[m[1].toLowerCase()] = m[2].trim();
+    i = j++;
+  }
+  return i;
+}
+
+// proof.md → { meta, preface, abstract, since, walkthrough, chapters[] }. Throws ProofError with a line number on a malformed source.
 export function parse(source) {
   const lines = String(source).replace(/\r\n?/g, '\n').split('\n');
   const { meta, rest } = frontMatter(lines);
-  const doc = { meta, preface: [], abstract: null, since: null, chapters: [] };
+  const doc = { meta, preface: [], abstract: null, since: null, walkthrough: null, chapters: [] };
   let target = doc.preface;
   let chapter = null;
   let item = null;
   let found = false;
+  let walk = null; // the walkthrough while its headings are being read
+  let sec = null; // its current ### section
+  let step = null; // its current #### step
   let md = [];
   let mdLine = 0;
   const flush = () => {
@@ -225,6 +267,12 @@ export function parse(source) {
     md = [];
   };
   const fail = (i, msg) => { throw new ProofError(`line ${i + 1}: ${msg}`); };
+  const once = (list, key, i, what) => {
+    if (list.some((p) => p.key === key)) fail(i, `${what} appears twice`);
+    const part = { key, blocks: [], line: i + 1 };
+    list.push(part);
+    return part.blocks;
+  };
   let fence = null;
   for (let i = rest; i < lines.length; i++) {
     const line = lines[i];
@@ -254,7 +302,7 @@ export function parse(source) {
       i = j;
       continue;
     }
-    const h = line.match(/^(#{1,4})\s+(.+?)\s*#*\s*$/);
+    const h = line.match(/^(#{1,5})\s+(.+?)\s*#*\s*$/);
     if (!h) { if (!md.length) mdLine = i + 1; md.push(line); continue; }
     flush();
     const [level, title] = [h[1].length, h[2]];
@@ -262,26 +310,76 @@ export function parse(source) {
     if (level === 2) {
       item = null;
       found = false;
+      walk = null;
       const ch = title.match(/^(\d+)\.\s+(.+)$/);
       if (/^abstract$/i.test(title)) { chapter = null; doc.abstract = []; target = doc.abstract; continue; }
       if (/^since your feedback$/i.test(title)) { chapter = null; doc.since = []; target = doc.since; continue; }
-      if (!ch) fail(i, `unknown section "## ${title}" (use "## Abstract", "## Since your feedback" or "## <n>. <chapter title>")`);
+      if (/^walkthrough$/i.test(title)) {
+        if (doc.walkthrough) fail(i, 'the walkthrough appears twice');
+        chapter = null; sec = null; step = null;
+        walk = doc.walkthrough = { intro: [], sections: [], line: i + 1 };
+        target = walk.intro;
+        continue;
+      }
+      if (!ch) fail(i, `unknown section "## ${title}" (use "## Abstract", "## Since your feedback", "## Walkthrough" or "## <n>. <chapter title>")`);
       const n = Number(ch[1]);
       if (doc.chapters.some((c) => c.n === n)) fail(i, `chapter ${n} appears twice`);
       chapter = { n, title: ch[2], meta: {}, intro: [], screens: [], items: [], found: [], limits: [], line: i + 1 };
       doc.chapters.push(chapter);
       target = chapter.intro;
-      // key: value lines right under the chapter heading
-      let j = i + 1;
-      while (j < lines.length && !lines[j].trim()) j++;
-      while (j < lines.length) {
-        const m = lines[j].match(/^(covers|minutes|at)\s*:\s*(.+)$/i);
-        if (!m) break;
-        chapter.meta[m[1].toLowerCase()] = m[2].trim();
-        i = j++;
-      }
+      i = keyLines(lines, i, 'covers|minutes|at', chapter.meta);
       continue;
     }
+    if (walk) {
+      if (level === 3) {
+        const k = WALK.findIndex((w) => w.title.test(title));
+        if (k < 0) fail(i, `unknown walkthrough section "### ${title}" (use, in this order: ${WALK.map((w) => w.name).join(', ')})`);
+        const last = walk.sections[walk.sections.length - 1];
+        if (last && WALK.findIndex((w) => w.key === last.key) >= k) fail(i, `"### ${title}" is out of order (the walkthrough goes: ${WALK.map((w) => w.name).join(', ')})`);
+        sec = { key: WALK[k].key, title, meta: {}, intro: [], parts: [], line: i + 1 };
+        walk.sections.push(sec);
+        step = null;
+        target = sec.intro;
+        i = keyLines(lines, i, 'at', sec.meta);
+        continue;
+      }
+      if (!sec) fail(i, `"${h[1]} ${title}" outside a walkthrough section`);
+      if (level === 4) {
+        step = null;
+        if (sec.key === 'idea') {
+          const key = title.toLowerCase();
+          if (!IDEA_PARTS[key]) fail(i, `unknown part "#### ${title}" in The idea (use Before, After, What it means)`);
+          target = once(sec.parts, key, i, `"#### ${title}"`);
+          continue;
+        }
+        if (sec.key === 'record') {
+          const st = title.match(/^(\d+)\.\s+(.+)$/);
+          if (!st) fail(i, `a step is "#### <n>. <what was done>", not "#### ${title}"`);
+          const n = Number(st[1]);
+          if (n !== sec.parts.length + 1) fail(i, `step ${n} is out of order (expected step ${sec.parts.length + 1})`);
+          step = { key: `step-${n}`, n, title: st[2], meta: {}, intro: [], parts: [], line: i + 1 };
+          sec.parts.push(step);
+          target = step.intro;
+          i = keyLines(lines, i, 'at', step.meta);
+          continue;
+        }
+        if (sec.key === 'rules') {
+          const card = { key: title, title, blocks: [], line: i + 1 };
+          sec.parts.push(card);
+          target = card.blocks;
+          continue;
+        }
+        fail(i, `"#### ${title}" inside "### ${sec.title}" (only The idea, One record and The rules have #### headings)`);
+      }
+      if (level === 5) {
+        if (!step) fail(i, `"##### ${title}" outside a step`);
+        const key = title.replace(/:$/, '').trim().toLowerCase();
+        if (!STEP_PARTS[key]) fail(i, `unknown step part "##### ${title}" (use Did, State, Rule, Screen or Not yet shown)`);
+        target = once(step.parts, key, i, `"##### ${title}" in step ${step.n}`);
+        continue;
+      }
+    }
+    if (level === 5) fail(i, `"##### ${title}": only walkthrough steps use #####; use bold text in prose`);
     if (!chapter) fail(i, `"${h[1]} ${title}" outside a chapter`);
     if (level === 3) {
       item = null;
@@ -308,7 +406,32 @@ export function parse(source) {
   }
   flush();
   if (fence) throw new ProofError('a code fence is never closed');
+  if (doc.walkthrough) checkWalk(doc.walkthrough);
   return doc;
+}
+
+const ITEM_LINK = /\]\(\s*#(?:item-\d+-\d+|ch-\d+)\s*\)/;
+const textOf = (blocks) => blocks.map((b) => (b.kind === 'md' ? b.text : b.body.join('\n'))).join('\n');
+
+// A walkthrough holds every section, each step says what was done, the state after it, the rule and its screen (or what was not
+// shown live, and why), and each rule card links to the chapter or item that proves it.
+function checkWalk(w) {
+  const at = (line, msg) => { throw new ProofError(`line ${line}: ${msg}`); };
+  for (const s of WALK) if (!w.sections.some((x) => x.key === s.key)) at(w.line, `the walkthrough has no "### ${s.name}"`);
+  const get = (key) => w.sections.find((x) => x.key === key);
+  const idea = get('idea');
+  for (const k of ['before', 'after']) if (!idea.parts.some((p) => p.key === k)) at(idea.line, `The idea has no "#### ${IDEA_PARTS[k]}"`);
+  const record = get('record');
+  if (!record.parts.length) at(record.line, 'the walkthrough has no step ("#### 1. <what was done>")');
+  for (const st of record.parts) {
+    const has = (k) => st.parts.some((p) => p.key === k);
+    const open = has('not yet shown');
+    for (const k of ['did', 'rule']) if (!has(k)) at(st.line, `step ${st.n} has no "##### ${STEP_PARTS[k].split(' ')[0]}"`);
+    for (const k of ['state', 'screen']) if (!has(k) && !open) at(st.line, `step ${st.n} has no "##### ${STEP_PARTS[k].split(' ')[0]}" (when it could not be done live, say why under "##### Not yet shown")`);
+  }
+  const rules = get('rules');
+  if (!rules.parts.length) at(rules.line, 'The rules has no rule card ("#### <rule>")');
+  for (const card of rules.parts) if (!ITEM_LINK.test(textOf(card.blocks))) at(card.line, `rule "${card.title}" links to no chapter or item (add [n.k](#item-n-k) or [chapter n](#ch-n))`);
 }
 
 // ---------- feedback ----------
@@ -372,6 +495,12 @@ function renderCell(cell, ctx) {
       }
       return `<figure class="shot">${videoHtml(rel, ctx)}${caption}</figure>`;
     }
+    case 'state': {
+      for (const w of unredacted(cell.body)) ctx.warn(`line ${cell.line}: state column "${w}" holds a value; write it as ‹redacted›`);
+      const body = ctx.md.render(cell.body.join('\n'));
+      const legend = body.includes('<mark>') ? '<p class="legend"><mark>marked</mark> = changed by this step</p>' : '';
+      return box(cell.arg ? `state · ${esc(cell.arg)}` : 'state', body + legend);
+    }
     case 'diagram': {
       const inner = blocks.map((b) => {
         if (b.lang === 'svg') return `<img src="data:image/svg+xml;base64,${Buffer.from(b.lines.join('\n')).toString('base64')}" alt="diagram">`;
@@ -382,6 +511,21 @@ function renderCell(cell, ctx) {
     }
   }
   return '';
+}
+
+// Columns of a state table that hold secrets by their name; a value in one that is not ‹redacted› (or empty) is a leak.
+const SECRET_COL = /token|secret|password|passwd|api[ _-]?key|cookie|authorization|session/i;
+export function unredacted(body) {
+  const cells = (l) => l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/^==|==$/g, '').replace(/^`|`$/g, '').trim());
+  const out = new Set();
+  let head = null;
+  for (const l of body) {
+    if (!/^\s*\|/.test(l)) { head = null; continue; }
+    if (!head) { head = cells(l); continue; }
+    if (/^[\s|:-]+$/.test(l)) continue;
+    cells(l).forEach((v, k) => { if (SECRET_COL.test(head[k] || '') && v && !/^(‹redacted›|-|—|null)$/i.test(v)) out.add(head[k]); });
+  }
+  return [...out];
 }
 
 function videoHtml(rel, ctx, id = '') {
@@ -413,34 +557,59 @@ export function readChapters(text) {
   return out;
 }
 
-// A slide holds the first two Screens images, else the first two in the chapter's items; never one under Limits & gaps or
-// Not yet shown, where the checker leaves a stale or unverified image.
-const keyScreens = (ch) => {
-  const shot = (b) => b.kind === 'cell' && b.type === 'screenshot';
-  const list = ch.screens.filter(shot);
-  const shown = [...ch.intro, ...ch.items.flatMap((it) => [...it.intro, ...it.parts.filter((p) => p.key !== 'not yet shown').flatMap((p) => p.blocks)]), ...ch.found];
-  return (list.length ? list : shown.filter(shot)).slice(0, 2);
-};
-
-function slidesHtml(doc, ctx) {
-  const n = doc.chapters.length;
-  const slides = doc.chapters.map((ch, k) => {
-    const shots = keyScreens(ch).map((c) => `<figure>${imageHtml(ctx.images[c.arg], c.arg, fences(c.body).text.split('\n')[0] || c.arg)}</figure>`).join('');
-    return `<li class="slide" id="slide-${ch.n}"><p class="count">${k + 1} / ${n}</p><h3>${ctx.md.renderInline(`${ch.n}. ${ch.title}`)}</h3><div class="screens${shots ? '' : ' none'}">${shots || '<p class="muted">No screens in this chapter.</p>'}</div>${ch.meta.covers ? `<p class="line">${ctx.md.renderInline(ch.meta.covers)}</p>` : ''}<a class="go" href="#ch-${ch.n}">Read chapter ${ch.n} →</a></li>`;
-  }).join('');
-  return `<section class="deck" aria-label="Slides, one per chapter"><ol class="slides">${slides}</ol><p class="deck-nav"><button type="button" data-step="-1" aria-label="Previous slide">←</button> <span>Slides · one per chapter</span> <button type="button" data-step="1" aria-label="Next slide">→</button></p></section>`;
-}
-
 function tourHtml(doc, ctx) {
   const rel = assetPath(doc.meta.video);
   if (!rel || !insideAssets(ctx.baseDir, rel)) {
     ctx.warn(`front matter video: invalid path (must be under assets/): ${doc.meta.video}`);
     return `<section class="tour"><p class="missing">Invalid path, must be under assets/: <code>${esc(doc.meta.video)}</code></p></section>`;
   }
-  const marks = doc.chapters.filter((ch) => seconds(ch.meta.at) != null)
-    .map((ch) => `<li><a href="#tour" data-seek="${seconds(ch.meta.at)}">▶ ${esc(ch.meta.at)}</a> ${ctx.md.renderInline(`${ch.n}. ${ch.title}`)}</li>`).join('');
+  const walk = doc.walkthrough ? doc.walkthrough.sections.flatMap((s) => [s, ...(s.key === 'record' ? s.parts : [])]) : [];
+  const marks = [...walk.map((x) => [x.meta.at, x.n ? `Step ${x.n}. ${x.title}` : x.title]), ...doc.chapters.map((ch) => [ch.meta.at, `${ch.n}. ${ch.title}`])]
+    .filter(([at]) => seconds(at) != null)
+    .map(([at, label]) => `<li><a href="#tour" data-seek="${seconds(at)}">▶ ${esc(at)}</a> ${ctx.md.renderInline(label)}</li>`).join('');
   return `<section class="tour" aria-label="Narrated tour">${videoHtml(rel, ctx, 'tour')}${marks ? `<ol class="marks">${marks}</ol>` : ''}</section>`;
 }
+
+const seekHtml = (at, ctx) => (ctx.tour && seconds(at) != null ? ` <a class="seek" href="#tour" data-seek="${seconds(at)}">▶ ${esc(at)}</a>` : '');
+const WALK_ID = { idea: 'wt-idea', record: 'wt-record', where: 'wt-where', rules: 'wt-rules', not: 'wt-not', runs: 'wt-runs' };
+
+function stepHtml(st, total, ctx) {
+  const part = (k) => st.parts.find((p) => p.key === k);
+  const box = (k, cls) => (part(k) ? `<div class="spart ${cls}"><p class="plabel">${STEP_PARTS[k]}</p>${blocksHtml(part(k).blocks, ctx)}</div>` : '');
+  const left = box('did', 's-did') + box('state', 's-state') + box('rule', 's-rule') + box('not yet shown', 'p-not-yet-shown');
+  return `<li class="step" id="step-${st.n}"><p class="scount">Step ${st.n} of ${total}</p><h4>${ctx.md.renderInline(st.title)}${seekHtml(st.meta.at, ctx)}</h4>${blocksHtml(st.intro, ctx)}<div class="sbody"><div class="sleft">${left}</div>${part('screen') ? `<div class="sright">${box('screen', 's-screen')}</div>` : ''}</div>${commentBox(`Step ${st.n}`, clip(st.title))}</li>`;
+}
+
+// The walkthrough: the idea, one record step by step, where it shows, the rules, and what is not in it beside proof it runs.
+// Without JS the steps are one list; the client script turns it into a stepper (one step at a time, Back / Next).
+function walkHtml(w, ctx) {
+  const get = (key) => w.sections.find((s) => s.key === key);
+  const head = (s) => `<h3 id="${WALK_ID[s.key]}">${ctx.md.renderInline(s.title)}${seekHtml(s.meta.at, ctx)}</h3>${blocksHtml(s.intro, ctx)}`;
+  const idea = get('idea');
+  const ip = (k) => idea.parts.find((p) => p.key === k);
+  const panel = (k) => `<div class="panel ${k}"><p class="plabel">${IDEA_PARTS[k]}</p>${blocksHtml(ip(k).blocks, ctx)}</div>`;
+  const record = get('record');
+  const steps = record.parts;
+  const chips = steps.map((st) => `<a href="#step-${st.n}">${st.n}. ${ctx.md.renderInline(st.title)}</a>`).join('');
+  const where = get('where');
+  const shots = where.intro.filter((b) => b.kind === 'cell');
+  const rules = get('rules');
+  const cards = rules.parts.map((c) => `<div class="rcard"><p class="rname">${ctx.md.renderInline(c.title)}</p>${blocksHtml(c.blocks, ctx)}</div>`).join('');
+  const side = (s) => `<div class="panel" id="${WALK_ID[s.key]}-box"><h3 id="${WALK_ID[s.key]}">${ctx.md.renderInline(s.title)}${seekHtml(s.meta.at, ctx)}</h3>${blocksHtml(s.intro, ctx)}</div>`;
+  return `<section class="walkthrough" id="walkthrough" aria-label="Walkthrough">
+<h2>Walkthrough</h2>
+${blocksHtml(w.intro, ctx)}
+<section class="wsec idea">${head(idea)}<div class="two">${panel('before')}${panel('after')}</div>${ip('what it means') ? `<div class="means">${blocksHtml(ip('what it means').blocks, ctx)}</div>` : ''}</section>
+<section class="wsec stepper">${head(record)}<nav class="stepnav" aria-label="Steps">${chips}</nav><ol class="steps">${steps.map((st) => stepHtml(st, steps.length, ctx)).join('\n')}</ol><p class="stepbtns" hidden><button type="button" data-go="-1">← Back</button> <span class="stepcount">Step 1 of ${steps.length}</span> <button type="button" data-go="1">Next →</button></p></section>
+<section class="wsec where"><h3 id="wt-where">${ctx.md.renderInline(where.title)}${seekHtml(where.meta.at, ctx)}</h3>${blocksHtml(where.intro.filter((b) => b.kind === 'md'), ctx)}${shots.length ? `<div class="gallery">${blocksHtml(shots, ctx)}</div>` : ''}</section>
+<section class="wsec rules">${head(rules)}<div class="rules">${cards}</div></section>
+<section class="wsec two">${side(get('not'))}${side(get('runs'))}</section>
+${commentBox('Walkthrough', 'the walkthrough as a whole')}
+<nav class="chend"><a href="#index">Index and chapters ↓</a></nav>
+</section>`;
+}
+
+const walkBlocks = (w) => (w ? [...w.intro, ...w.sections.flatMap((s) => [...s.intro, ...s.parts.flatMap((p) => [...(p.blocks || []), ...(p.intro || []), ...(p.parts || []).flatMap((q) => q.blocks)])])] : []);
 
 function itemHtml(it, ctx) {
   const parts = it.parts.map((p) => `<div class="part p-${p.key.replace(/\s+/g, '-')}"><p class="plabel">${PARTS[p.key]}</p>${blocksHtml(p.blocks, ctx)}</div>`).join('\n');
@@ -449,7 +618,7 @@ function itemHtml(it, ctx) {
 }
 
 function chapterHtml(ch, next, ctx) {
-  const at = ctx.tour && seconds(ch.meta.at) != null ? ` <a class="seek" href="#tour" data-seek="${seconds(ch.meta.at)}">▶ ${esc(ch.meta.at)}</a>` : '';
+  const at = seekHtml(ch.meta.at, ctx);
   const screens = ch.screens.length ? `<div class="screens-part"><p class="plabel">Screens</p>${blocksHtml(ch.screens, ctx)}</div>` : '';
   const limits = ch.limits.length ? `<div class="part p-limits"><p class="plabel">Limits &amp; gaps</p>${blocksHtml(ch.limits, ctx)}</div>` : '';
   const end = next ? `<a href="#ch-${next.n}">Next: ${next.n}. ${ctx.md.renderInline(next.title)} →</a>` : '<span class="muted">End of the proof</span>';
@@ -467,6 +636,17 @@ ${commentBox(`Chapter ${ch.n}`, clip(ch.title))}
 </section>`;
 }
 
+// A link to #… inside the proof must land on something the page has; a missing target is a warning, not an error.
+function checkAnchors(doc, walk, warn) {
+  const ids = new Set(['index', 'tour', 'walkthrough', ...Object.values(WALK_ID)]);
+  for (const ch of doc.chapters) { ids.add(`ch-${ch.n}`); for (const it of ch.items) ids.add(`item-${it.id.replace('.', '-')}`); }
+  for (const st of walk ? walk.sections.find((s) => s.key === 'record').parts : []) ids.add(`step-${st.n}`);
+  const blocks = [doc.preface, doc.abstract || [], doc.since || [], walkBlocks(walk || null), ...doc.chapters.map(allBlocks)].flat();
+  for (const b of blocks) {
+    for (const m of textOf([b]).matchAll(/\]\(\s*#([^)\s]+)\s*\)/g)) if (!ids.has(m[1])) warn(`line ${b.line}: link to #${m[1]}, which this page does not have`);
+  }
+}
+
 export function render(source, { baseDir = '.', warn = () => {}, level } = {}) {
   const doc = parse(source);
   const { meta } = doc;
@@ -476,7 +656,8 @@ export function render(source, { baseDir = '.', warn = () => {}, level } = {}) {
   const commit = meta.commit || 'unknown';
   const title = meta.title || proof;
   // Images: screenshot cells and Markdown images, all inlined.
-  const every = [doc.preface, doc.abstract || [], doc.since || [], ...doc.chapters.map(allBlocks)].flat();
+  const walk = lv !== 'min' && doc.walkthrough;
+  const every = [doc.preface, doc.abstract || [], doc.since || [], walkBlocks(walk || null), ...doc.chapters.map(allBlocks)].flat();
   const refs = [];
   for (const b of every) {
     if (b.kind === 'cell' && b.type === 'screenshot') refs.push({ arg: b.arg, line: b.line });
@@ -485,13 +666,19 @@ export function render(source, { baseDir = '.', warn = () => {}, level } = {}) {
   }
   const images = loadImages(refs, baseDir, warn);
   const ctx = { md: markdown(images), images, baseDir, warn, tour: false };
+  const missing = (what) => `<div class="part p-not-yet-shown"><p class="plabel">Not yet shown</p><p>${what}</p></div>`;
   let top = '';
   if (lv === 'full' && meta.video) { ctx.tour = true; top = tourHtml(doc, ctx); }
   else if (lv === 'full') {
-    warn('level full needs a front matter "video:"; the page says the tour is not yet shown and shows slides');
-    top = `<section class="tour" aria-label="Narrated tour"><div class="part p-not-yet-shown"><p class="plabel">Not yet shown</p><p>The narrated tour: this proof is at level full, but its video has not been made yet. The slides below stand in for it.</p></div></section>\n${slidesHtml(doc, ctx)}`;
+    warn('level full needs a front matter "video:"; the page says the narrated walkthrough is not yet shown');
+    top = `<section class="tour" aria-label="Narrated walkthrough">${missing('The narrated walkthrough: this proof is at level full, but its video has not been made yet. The walkthrough below stands in for it.')}</section>`;
   }
-  else if (lv === 'medium' && doc.chapters.length) top = slidesHtml(doc, ctx);
+  if (walk) top += `\n${walkHtml(walk, ctx)}`;
+  else if (lv !== 'min') {
+    warn(`level ${lv} needs a "## Walkthrough"; the page says the walkthrough is not yet shown`);
+    top += `\n<section class="walkthrough" id="walkthrough" aria-label="Walkthrough">${missing(`The walkthrough: this proof is at level ${lv}, but it has no walkthrough yet. The chapters below hold the evidence.`)}</section>`;
+  }
+  checkAnchors(doc, walk, warn);
   let read = new Set();
   try { read = readChapters(fs.readFileSync(path.join(baseDir, 'progress.md'), 'utf8')); } catch {}
   const rows = doc.chapters.map((ch) => {
@@ -527,6 +714,7 @@ ${top}
 ${blocksHtml(doc.preface, ctx)}
 ${doc.abstract ? `<div class="abstract"><p class="plabel">Abstract</p>${blocksHtml(doc.abstract, ctx)}</div>` : ''}
 ${doc.since ? `<div class="since"><p class="plabel">Since your feedback</p>${blocksHtml(doc.since, ctx)}</div>` : ''}
+${walk ? `<p class="wlink"><a href="#walkthrough">↑ Walkthrough</a>: the change on one record, ${walk.sections.find((s) => s.key === 'record').parts.length} steps</p>` : ''}
 <p class="plabel">Chapters</p>
 <ol class="chapters">${rows}</ol>
 <p class="hint">Read a chapter, then tell me in the chat what you think. To mark passages here instead, use the Comment buttons and Copy feedback.</p>
@@ -581,10 +769,32 @@ const CLIENT = String.raw`
       btn.textContent = on ? 'Show all ' + btn.getAttribute('data-total') + ' lines' : 'Show less';
     });
   });
-  var slides = document.querySelector('.slides');
-  document.querySelectorAll('.deck-nav button').forEach(function (btn) {
-    btn.addEventListener('click', function () { slides.scrollBy({ left: Number(btn.getAttribute('data-step')) * slides.clientWidth, behavior: 'smooth' }); });
-  });
+  // The stepper: without this script every step shows as a list item; with it, one step at a time.
+  var stepper = document.querySelector('.stepper');
+  if (stepper) {
+    var steps = Array.prototype.slice.call(stepper.querySelectorAll('.step'));
+    var chips = Array.prototype.slice.call(stepper.querySelectorAll('.stepnav a'));
+    var btns = stepper.querySelector('.stepbtns');
+    var cur = 0;
+    var go = function (k, scroll) {
+      cur = Math.max(0, Math.min(steps.length - 1, k));
+      steps.forEach(function (s, j) { s.classList.toggle('on', j === cur); });
+      chips.forEach(function (c, j) { if (j === cur) c.setAttribute('aria-current', 'step'); else c.removeAttribute('aria-current'); });
+      btns.querySelector('[data-go="-1"]').disabled = cur === 0;
+      btns.querySelector('[data-go="1"]').disabled = cur === steps.length - 1;
+      btns.querySelector('.stepcount').textContent = 'Step ' + (cur + 1) + ' of ' + steps.length;
+      if (scroll) stepper.scrollIntoView({ block: 'start' });
+    };
+    stepper.classList.add('js');
+    btns.hidden = false;
+    chips.forEach(function (c, j) { c.addEventListener('click', function (e) { e.preventDefault(); go(j); }); });
+    Array.prototype.forEach.call(btns.querySelectorAll('button'), function (b) {
+      b.addEventListener('click', function () { go(cur + Number(b.getAttribute('data-go'))); });
+    });
+    var fromHash = function () { var m = /^#step-(\d+)$/.exec(location.hash); if (m) go(Number(m[1]) - 1, true); return !!m; };
+    window.addEventListener('hashchange', fromHash);
+    if (!fromHash()) go(0);
+  }
   var tour = document.getElementById('tour');
   document.querySelectorAll('[data-seek]').forEach(function (a) {
     a.addEventListener('click', function () { if (!tour) return; tour.currentTime = Number(a.getAttribute('data-seek')); tour.play(); });
@@ -617,8 +827,8 @@ const CLIENT = String.raw`
 `;
 
 const CSS = `
-:root{--bg:#fff;--fg:#1c1e21;--muted:#5b616b;--line:#e2e5e9;--soft:#f6f7f9;--code:#f6f8fa;--accent:#1f5fbf;--open:#8a5a00;--openbg:#fdf7e8;--add:#e6f4ea;--del:#fbe9e7}
-@media (prefers-color-scheme:dark){:root{--bg:#16181b;--fg:#e6e8eb;--muted:#a0a6ae;--line:#2e3238;--soft:#1d2024;--code:#1b1e22;--accent:#7cb3ff;--open:#e0b45a;--openbg:#2a2414;--add:#15301f;--del:#3a1d1d}}
+:root{--bg:#fff;--fg:#1c1e21;--muted:#5b616b;--line:#e2e5e9;--soft:#f6f7f9;--code:#f6f8fa;--accent:#1f5fbf;--open:#8a5a00;--openbg:#fdf7e8;--add:#e6f4ea;--del:#fbe9e7;--mark:#fff1b8}
+@media (prefers-color-scheme:dark){:root{--bg:#16181b;--fg:#e6e8eb;--muted:#a0a6ae;--line:#2e3238;--soft:#1d2024;--code:#1b1e22;--accent:#7cb3ff;--open:#e0b45a;--openbg:#2a2414;--add:#15301f;--del:#3a1d1d;--mark:#4a3d10}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-wrap:anywhere}
@@ -674,7 +884,7 @@ pre.code.collapsed .line.more{display:none}
 pre.code .line.add{background:var(--add)}pre.code .line.del{background:var(--del)}
 .shiki span{color:var(--shiki-light)}
 @media (prefers-color-scheme:dark){.shiki span{color:var(--shiki-dark)}}
-.showall,.ctoggle,#copy,#closeManual,.deck-nav button{font:inherit;font-size:12.5px;color:var(--accent);background:none;border:1px solid var(--line);border-radius:6px;padding:2px 9px;cursor:pointer}
+.showall,.ctoggle,#copy,#closeManual,.stepbtns button{font:inherit;font-size:12.5px;color:var(--accent);background:none;border:1px solid var(--line);border-radius:6px;padding:2px 9px;cursor:pointer}
 .showall{margin:6px 10px}
 .shot{margin:12px 0}
 img,video{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:6px;background:var(--soft)}
@@ -690,15 +900,47 @@ th,td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-alig
 .comment.has .ctoggle{color:var(--accent);font-weight:600}
 .comment textarea{margin-top:6px}
 .chend{margin:22px 0 0;font-size:14px}
-.deck{margin:14px 0 4px}
-.slides{list-style:none;margin:0;padding:0;display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
-.slide{flex:0 0 100%;scroll-snap-align:start;border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;background:var(--soft);min-width:0}
-.slide .count{margin:0;font-size:12px;color:var(--muted)}
-.slide .screens{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:8px 0}
-.slide .screens figure{margin:0}
-.slide .line{margin:6px 0}
-.slide .go{font-size:14px;font-weight:600;text-decoration:none}
-.deck-nav{display:flex;align-items:center;justify-content:center;gap:10px;font-size:12px;color:var(--muted);margin:6px 0}
+.walkthrough{margin:14px 0 4px}
+.walkthrough>h2{margin-top:10px}
+.wsec{margin:22px 0 0}
+.wsec h3{font-size:16px}
+.two{display:grid;grid-template-columns:1fr;gap:12px}
+@media (min-width:560px){.two{grid-template-columns:1fr 1fr}}
+.wsec.two{margin-top:22px}
+.panel{border:1px solid var(--line);border-radius:8px;padding:4px 12px 8px;background:var(--soft);min-width:0}
+.panel>.plabel:first-child{margin-top:8px}
+.panel.after{border-color:var(--accent)}
+.panel.after>.plabel{color:var(--accent)}
+.panel h3{margin-top:8px}
+.means{margin-top:8px}
+mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 3px;font-weight:600}
+.legend{font-size:12px;color:var(--muted);margin:2px 10px 6px}
+.cell.state .table{margin:0 10px}
+.cell.state table{margin:8px 0}
+.stepnav{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 10px}
+.stepnav a{font-size:12.5px;text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:3px 10px;background:var(--soft)}
+.stepnav a[aria-current]{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.steps{list-style:none;padding:0;margin:0}
+.step{border:1px solid var(--line);border-radius:8px;padding:6px 12px 10px;margin:0 0 12px;min-width:0}
+.step h4{font-size:15px;margin:2px 0 4px}
+.scount{margin:4px 0 0;font-size:12px;color:var(--muted)}
+.sbody{display:grid;grid-template-columns:minmax(0,1fr);gap:4px 16px}
+@media (min-width:760px){.sbody{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.spart>.plabel{margin-top:10px}
+.s-rule{margin:10px 0 0;padding:2px 10px 4px;border-left:3px solid var(--accent);background:var(--soft);border-radius:0 6px 6px 0}
+.s-rule>.plabel{margin-top:6px}
+.stepper.js .step{display:none}
+.stepper.js .step.on{display:block}
+.stepbtns{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--muted);margin:0}
+.stepbtns[hidden]{display:none}
+.stepbtns button:disabled{opacity:.4;cursor:default}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.gallery .shot{margin:0}
+.rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.rcard{border:1px solid var(--line);border-radius:8px;padding:4px 12px 8px;font-size:14px;min-width:0}
+.rname{font-weight:600;margin:8px 0 2px}
+.wlink{font-size:13.5px;margin:12px 0 0}
+.wlink a{font-weight:600;text-decoration:none}
 .tour{margin:14px 0 4px}
 .marks{list-style:none;padding:0;margin:6px 0;font-size:13.5px}
 .marks a{text-decoration:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;margin-right:4px}

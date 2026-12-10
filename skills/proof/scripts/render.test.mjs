@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parse, render, codeBlock, tagOf, compileFeedback, assetPath, insideAssets, readChapters, minutes, CELL_TYPES } from './render.mjs';
+import { parse, render, codeBlock, tagOf, compileFeedback, assetPath, insideAssets, readChapters, minutes, unredacted, CELL_TYPES } from './render.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(HERE, 'fixtures/sample');
@@ -33,7 +33,7 @@ test('parses chapters, items, parts, screens, limits and the checker\'s items', 
   assert.equal(c1.screens.filter((b) => b.type === 'screenshot').length, 2);
   assert.ok(c1.limits.length && c2.limits.length);
   const types = new Set(doc.chapters.flatMap((c) => [...c.screens, ...c.items.flatMap((i) => i.parts.flatMap((p) => p.blocks))]).filter((b) => b.kind === 'cell').map((b) => b.type));
-  for (const t of CELL_TYPES.filter((t) => t !== 'video')) assert.ok(types.has(t), `fixture has a ${t} cell`);
+  for (const t of CELL_TYPES.filter((t) => t !== 'video' && t !== 'state')) assert.ok(types.has(t), `fixture has a ${t} cell`);
 });
 
 test('a malformed source fails with a line number', () => {
@@ -150,11 +150,12 @@ test('escapes HTML in every piece of user text', () => {
 
 test('images are inlined; missing files are marked instead of dropped', () => {
   const { html, warnings } = renderFixture();
-  assert.equal((html.match(/<img src="data:image\/jpeg;base64,\/9j\//g) || []).length, 3 + 2); // 3 in chapters, 2 on slide 1
+  assert.equal((html.match(/<img src="data:image\/jpeg;base64,\/9j\//g) || []).length, 3 + 2 + 2); // 3 in chapters, 2 in steps, 2 in Where it shows
+  assert.equal(renderFixture({ level: 'min' }).html.match(/<img src="data:image/g).length, 3, 'min has no walkthrough images');
   assert.ok(!html.includes('src="assets/'));
   assert.deepEqual(warnings, []);
   const missing = render('## 1. A\n::: screenshot assets/nope.png\nshot\n:::\n\n![x](assets/gone.png)\n', { baseDir: tmp, warn: () => {} });
-  assert.equal((missing.match(/Image not found at render/g) || []).length, 2 + 1); // chapter cell + md image + slide
+  assert.equal((missing.match(/Image not found at render/g) || []).length, 2); // chapter cell + md image
 });
 
 test('screenshot, video and image paths must be relative and under assets/; anything else renders inert', () => {
@@ -204,15 +205,20 @@ test('no network resource in the page, at any level', () => {
   }
 });
 
-test('levels: min has no deck; medium has one slide per chapter; full has the narrated tour with seek links', () => {
-  assert.ok(!renderFixture({ level: 'min' }).html.includes('class="deck"'));
-  const { html } = renderFixture({ level: 'medium' });
-  assert.equal((html.match(/<li class="slide" id="slide-\d+">/g) || []).length, 2);
-  assert.match(html, /<li class="slide" id="slide-1"><p class="count">1 \/ 2<\/p><h3>1\. Invoice page<\/h3><div class="screens"><figure><img src="data:image\/jpeg/);
-  assert.match(html, /<p class="line">the invoice detail and list screens after a reparse<\/p><a class="go" href="#ch-1">Read chapter 1 →<\/a>/);
+test('levels: min is the chapters only; medium puts the walkthrough on top; full adds the narrated walkthrough above it', () => {
+  const min = renderFixture({ level: 'min' }).html;
+  assert.ok(!min.includes('id="walkthrough"') && !min.includes('id="tour"'), 'min: no walkthrough, no video');
+  const { html, warnings } = renderFixture({ level: 'medium' });
+  assert.deepEqual(warnings, []);
+  for (const h of [min, html]) assert.ok(!h.includes('class="deck"') && !h.includes('class="slide'), 'no slide deck at any level');
+  const top = html.slice(html.indexOf('</header>'), html.indexOf('id="index"'));
+  assert.match(top, /^<\/header>\s*<section class="walkthrough" id="walkthrough"/, 'the walkthrough is the top of the page');
   assert.ok(!html.includes('id="tour"'));
+  assert.match(html, /<p class="wlink"><a href="#walkthrough">↑ Walkthrough<\/a>: the change on one record, 3 steps<\/p>/, 'the index links back to it');
   const full = renderFixture({ level: 'full' });
-  assert.match(full.html, /<video id="tour" controls preload="metadata" playsinline src="assets\/tour\.mp4">/);
+  assert.match(full.html, /<\/header>\s*<section class="tour" aria-label="Narrated tour"><video id="tour" controls preload="metadata" playsinline src="assets\/tour\.mp4">[\s\S]*?<\/section>\s*<section class="walkthrough"/, 'full: the video, then the walkthrough');
+  assert.match(full.html, /<li><a href="#tour" data-seek="12">▶ 0:12<\/a> Step 2\. Press Reparse<\/li>/, 'a walkthrough step is a mark under the player');
+  assert.match(full.html, /<h4>Press Reparse <a class="seek" href="#tour" data-seek="12">▶ 0:12<\/a><\/h4>/, 'and has a seek link');
   assert.match(full.html, /<a href="#tour" data-seek="42">▶ 0:42<\/a> 2\. Reparse API/);
   assert.match(full.html, /<h2>2\. Reparse API <a class="seek" href="#tour" data-seek="42">▶ 0:42<\/a><\/h2>/);
   assert.ok(!full.html.includes('class="deck"'));
@@ -220,31 +226,19 @@ test('levels: min has no deck; medium has one slide per chapter; full has the na
   assert.throws(() => render('## 1. A\n', { baseDir: tmp, level: 'max' }), /level "max"/);
 });
 
-test('level full with no video says the tour is not yet shown, above the slides that stand in for it', () => {
+test('a missing video or walkthrough is said on the page as not yet shown, never left out silently', () => {
   const warnings = [];
   const src = SOURCE.replace(/^video: .*\n/m, '').replace(/^level: .*\n/m, 'level: full\n');
   const html = render(src, { baseDir: FIXTURE, warn: (w) => warnings.push(w) });
-  assert.deepEqual(warnings, ['level full needs a front matter "video:"; the page says the tour is not yet shown and shows slides']);
+  assert.deepEqual(warnings, ['level full needs a front matter "video:"; the page says the narrated walkthrough is not yet shown']);
   const top = html.slice(html.indexOf('</header>'), html.indexOf('id="index"'));
-  assert.match(top, /<section class="tour" aria-label="Narrated tour"><div class="part p-not-yet-shown"><p class="plabel">Not yet shown<\/p><p>The narrated tour: this proof is at level full, but its video has not been made yet\. The slides below stand in for it\.<\/p><\/div><\/section>\s*<section class="deck"/);
+  assert.match(top, /<section class="tour" aria-label="Narrated walkthrough"><div class="part p-not-yet-shown"><p class="plabel">Not yet shown<\/p><p>The narrated walkthrough: this proof is at level full, but its video has not been made yet\. The walkthrough below stands in for it\.<\/p><\/div><\/section>\s*<section class="walkthrough"/);
   assert.ok(!html.includes('id="tour"'), 'no player without a video');
   assert.ok(!/<a [^>]*data-seek/.test(html), 'no seek links without a video');
-});
-
-test('a slide never shows an image the checker moved out of Screens: Limits & gaps and Not yet shown are skipped', () => {
-  const md = (body) => `---\nproof: p\n---\n## 1. Page\ncovers: c\n${body}`;
-  const slide = (src) => {
-    const h = render(src, { baseDir: FIXTURE, level: 'medium' });
-    return h.slice(h.indexOf('id="slide-1"'), h.indexOf('</li>', h.indexOf('id="slide-1"')));
-  };
-  // The stale image was the chapter's only Screens image; the checker left it in Limits & gaps and an item's Not yet shown.
-  const stale = md('### 1.1 Item\n#### Plan\np\n#### Not yet shown\n::: screenshot assets/invoice-42.jpg\nstale: shows the old total\n:::\n### Limits & gaps\n::: screenshot assets/reparse-before.jpg\nstale screen\n:::\n');
-  assert.match(slide(stale), /No screens in this chapter\./);
-  assert.ok(!slide(stale).includes('<img'), 'no stale image on the slide');
-  // A screenshot in an item's Result still feeds the slide when Screens is empty.
-  const fresh = md('### 1.1 Item\n#### Result\n::: screenshot assets/invoice-list.jpg\nthe list now\n:::\n### Limits & gaps\n::: screenshot assets/reparse-before.jpg\nstale\n:::\n');
-  assert.equal((slide(fresh).match(/<img/g) || []).length, 1);
-  assert.match(slide(fresh), /alt="the list now"/);
+  const bare = [];
+  const none = render('## 1. A\n', { baseDir: tmp, warn: (w) => bare.push(w) });
+  assert.deepEqual(bare, ['level medium needs a "## Walkthrough"; the page says the walkthrough is not yet shown']);
+  assert.match(none, /<section class="walkthrough" id="walkthrough" aria-label="Walkthrough"><div class="part p-not-yet-shown"><p class="plabel">Not yet shown<\/p><p>The walkthrough: this proof is at level medium, but it has no walkthrough yet\./);
 });
 
 test('header stamps commit, branch, base, environment and who checked', () => {
@@ -257,7 +251,8 @@ test('header stamps commit, branch, base, environment and who checked', () => {
 test('feedback: a box per chapter and item; general note first, then document order', () => {
   const { html } = renderFixture();
   const ids = [...html.matchAll(/<div class="comment" data-id="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(ids, ['1.1', '1.2', '1.3', 'Chapter 1', '2.1', '2.2', 'Chapter 2']);
+  assert.deepEqual(ids, ['Step 1', 'Step 2', 'Step 3', 'Walkthrough', '1.1', '1.2', '1.3', 'Chapter 1', '2.1', '2.2', 'Chapter 2']);
+  assert.match(html, /data-id="Step 2" data-label="Press Reparse"/);
   assert.match(html, /data-id="1\.2" data-label="The list shows the new total without a reload"/);
   const msg = compileFeedback('invoice-reparse', 'a1b2c3d', 'Good overall.\nOne more thing.', [
     { id: '1.1', label: 'Reparse fixes a wrong total, without touching the UI', comment: 'show the base run' },
@@ -325,10 +320,132 @@ test('asset names with spaces render (macOS screenshot names); every other path 
 test('a replay with a placeholder is flagged: a run or request argument holding <name> cannot run as written', () => {
   const warnings = [];
   const src = '## 1. A\n### 1.1 B\n#### Result\n::: run bb browser-automation run <session> --script x\n```text\nok\n```\n:::\n::: request GET /items/<id> → 200\n```http\nGET /\n```\n:::\n::: run sort < in.txt\n```text\na\n```\n:::\n::: run cat <<EOF\n```text\na\n```\n:::\n';
-  render(src, { baseDir: tmp, warn: (w) => warnings.push(w) });
+  render(src, { baseDir: tmp, warn: (w) => warnings.push(w), level: 'min' });
   assert.deepEqual(warnings, [
     'line 4: the replay holds a placeholder (<session>); write it so it runs as written, or as numbered manual steps',
     'line 9: the replay holds a placeholder (<id>); write it so it runs as written, or as numbered manual steps',
   ]);
 });
 
+// ---------- walkthrough ----------
+
+const walkOf = (html) => html.slice(html.indexOf('<section class="walkthrough"'), html.indexOf('<section class="index"'));
+const MIN_WALK = (over = {}) => {
+  const parts = {
+    idea: '### The idea\n#### Before\n| a |\n|---|\n| 1 |\n#### After\n| a |\n|---|\n| ==2== |\n',
+    record: '### One record, step by step\n#### 1. Do it\n##### Did\nd\n##### State\n::: state t\n| a |\n|---|\n| ==2== |\n:::\n##### Rule\nr [1.1](#item-1-1)\n##### Screen\nNo screen: an API call.\n',
+    where: '### Where it shows\nNo screen changed.\n',
+    rules: '### The rules\n#### R\nx [1.1](#item-1-1)\n',
+    not: '### Not in this change\n- n\n',
+    runs: '### Proof it runs\n- 1 test ran\n',
+    ...over,
+  };
+  return `## Walkthrough\n${Object.values(parts).join('')}\n## 1. C\n### 1.1 I\n#### Plan\np\n`;
+};
+
+test('walkthrough: the five parts render in order at the top, ids in place, and the index points back', () => {
+  const doc = parse(SOURCE);
+  assert.deepEqual(doc.walkthrough.sections.map((s) => s.key), ['idea', 'record', 'where', 'rules', 'not', 'runs']);
+  const w = walkOf(renderFixture().html);
+  const order = ['id="wt-idea"', 'class="panel before"', 'class="panel after"', 'class="means"', 'id="wt-record"', 'id="step-1"', 'id="step-2"', 'id="step-3"', 'id="wt-where"', 'class="gallery"', 'id="wt-rules"', 'class="rcard"', 'id="wt-not"', 'id="wt-runs"'];
+  const at = order.map((s) => w.indexOf(s));
+  assert.ok(at.every((x) => x >= 0), `missing: ${order.filter((_, k) => at[k] < 0)}`);
+  assert.deepEqual([...at].sort((a, b) => a - b), at, 'in order');
+  assert.match(w, /<section class="wsec two"><div class="panel" id="wt-not-box">.*<div class="panel" id="wt-runs-box">/s, 'Not in this change beside Proof it runs');
+  assert.equal((w.match(/<figure class="shot">/g) || []).length, 2 + 2, 'two step screens and two in the gallery');
+  // The source decides nothing about order: a section out of place, missing or unknown is an error with its line.
+  assert.throws(() => parse(MIN_WALK({ idea: '', where: '### Where it shows\nx\n### The idea\n#### Before\nb\n#### After\na\n' })), /line \d+: "### The idea" is out of order/);
+  assert.throws(() => parse(MIN_WALK({ not: '' })), /line 1: the walkthrough has no "### Not in this change"/);
+  assert.throws(() => parse(MIN_WALK({ runs: '### Summary\n' })), /unknown walkthrough section "### Summary"/);
+  assert.throws(() => parse(MIN_WALK({ idea: '### The idea\n#### Before\nb\n' })), /The idea has no "#### After"/);
+  assert.throws(() => parse(MIN_WALK({ where: '### Where it shows\n#### Gallery\n' })), /"#### Gallery" inside "### Where it shows"/);
+  assert.throws(() => parse('## 1. C\n### 1.1 I\n#### Plan\n##### Did\n'), /only walkthrough steps use #####/);
+  assert.deepEqual(render(MIN_WALK(), { baseDir: tmp, warn: (x) => assert.fail(x) }).match(/id="step-\d"/g), ['id="step-1"']);
+});
+
+test('walkthrough steps: did, state after (a table, changed cells marked), rule, screen; or not yet shown with why', () => {
+  const w = walkOf(renderFixture().html);
+  const step = (n) => w.slice(w.indexOf(`id="step-${n}"`), w.indexOf('</li>', w.indexOf(`id="step-${n}"`)));
+  const s2 = step(2);
+  const labels = [...s2.matchAll(/<p class="plabel">([^<]+)<\/p>/g)].map((m) => m[1]);
+  assert.deepEqual(labels.slice(0, 4), ['Did', 'State after', 'Rule', 'Screen']);
+  assert.match(s2, /<p class="scount">Step 2 of 3<\/p><h4>Press Reparse<\/h4>/);
+  assert.match(s2, /<figure class="cell state"><figcaption class="label">state · invoices and audit events after Reparse<\/figcaption><div class="table"><table>/, 'state is a table in a labelled box');
+  assert.equal((s2.match(/<table>/g) || []).length, 2, 'rows and audit events');
+  assert.match(s2, /<td><mark>120<\/mark><\/td>/, 'a changed cell is marked');
+  assert.match(s2, /<p class="legend"><mark>marked<\/mark> = changed by this step<\/p>/);
+  assert.match(s2, /<div class="spart s-rule"><p class="plabel">Rule<\/p><p>The total comes from the shared resolver \(<a href="#item-1-1">1\.1<\/a>\)/);
+  assert.match(s2, /<div class="sright"><div class="spart s-screen"><p class="plabel">Screen<\/p><figure class="shot"><img src="data:image\/jpeg/);
+  assert.ok(!/<mark>/.test(step(1).replace(/<p class="legend">.*?<\/p>/, '')), 'nothing marked in a step that changed nothing');
+  const s3 = step(3);
+  assert.match(s3, /<div class="spart p-not-yet-shown"><p class="plabel">Not yet shown<\/p><p>The list kept 145 until a reload/);
+  assert.ok(!s3.includes('s-state') && !s3.includes('class="sright"'), 'a step not shown live has no state or screen box');
+  // A step must say what was done, the state after it and its screen, unless it says why it was not shown live.
+  const one = (body) => MIN_WALK({ record: `### One record, step by step\n#### 1. Do it\n${body}` });
+  assert.throws(() => parse(one('##### Did\nd\n##### Rule\nr\n##### Screen\ns\n')), /step 1 has no "##### State" \(when it could not be done live, say why under "##### Not yet shown"\)/);
+  assert.throws(() => parse(one('##### Did\nd\n##### State\ns\n##### Screen\ns\n')), /step 1 has no "##### Rule"/);
+  assert.throws(() => parse(one('##### Did\nd\n##### Did\nd\n')), /"##### Did" in step 1 appears twice/);
+  assert.throws(() => parse(one('##### Verdict\nv\n')), /unknown step part "##### Verdict"/);
+  assert.throws(() => parse(MIN_WALK({ record: '### One record, step by step\n#### 2. Skip\n' })), /step 2 is out of order \(expected step 1\)/);
+  assert.doesNotThrow(() => parse(one('##### Did\nd\n##### Rule\nr\n##### Not yet shown\nnot reproduced live; covered by test M-219\n')));
+  // ==x== needs text right inside the marks; a lone == stays text.
+  const h = render(MIN_WALK({ runs: '### Proof it runs\na == b and ==c== and == d ==\n' }), { baseDir: tmp });
+  assert.match(h, /a == b and <mark>c<\/mark> and == d ==/);
+});
+
+test('a state table holding a secret by its column name is flagged unless redacted', () => {
+  assert.deepEqual(unredacted(['| id | api_key | Password | note |', '|---|---|---|---|', '| 1 | ‹redacted› | hunter2 | x |', '| 2 | | ==s3cret== | y |']), ['Password']);
+  assert.deepEqual(unredacted(['| id | token |', '|---|---|', '| 1 | ‹redacted› |', '', 'text', '| session | b |', '|---|---|', '| abc | 1 |']), ['session']);
+  const warnings = [];
+  const src = MIN_WALK({ record: '### One record, step by step\n#### 1. Do it\n##### Did\nd\n##### State\n::: state users\n| id | auth_token |\n|---|---|\n| 1 | eyJhbGci |\n:::\n##### Rule\nr\n##### Screen\ns\n' });
+  render(src, { baseDir: tmp, warn: (w) => warnings.push(w) });
+  assert.deepEqual(warnings, [`line ${src.split('\n').indexOf('::: state users') + 1}: state column "auth_token" holds a value; write it as ‹redacted›`]);
+});
+
+test('rule cards link to the chapter or item that proves them; links to anything the page lacks are flagged', () => {
+  const w = walkOf(renderFixture().html);
+  const cards = [...w.matchAll(/<div class="rcard">([\s\S]*?)<\/div>/g)].map((m) => m[1]);
+  assert.equal(cards.length, 3);
+  const html = renderFixture().html;
+  for (const c of cards) {
+    const targets = [...c.matchAll(/href="#((?:item|ch)-[\d-]+)"/g)].map((m) => m[1]);
+    assert.ok(targets.length, `card links nowhere: ${c}`);
+    for (const t of targets) assert.match(html, new RegExp(`id="${t}"`), `#${t} exists`);
+  }
+  assert.throws(() => parse(MIN_WALK({ rules: '### The rules\n#### Tax drafted\nno link here\n' })), /rule "Tax drafted" links to no chapter or item/);
+  assert.throws(() => parse(MIN_WALK({ rules: '### The rules\n' })), /The rules has no rule card/);
+  const warnings = [];
+  render(MIN_WALK({ rules: '### The rules\n#### R\nx [9.9](#item-9-9)\n' }), { baseDir: tmp, warn: (x) => warnings.push(x) });
+  assert.deepEqual(warnings, [`line ${MIN_WALK().split('\n').indexOf('#### R') + 2}: link to #item-9-9, which this page does not have`]);
+});
+
+test('without JS every step shows as a list; the script only adds the one-at-a-time stepper', () => {
+  const html = renderFixture().html;
+  const noJs = html.replace(/<script[\s\S]*?<\/script>/g, '');
+  const w = walkOf(noJs);
+  assert.match(w, /<section class="wsec stepper">/);
+  assert.ok(!/<section class="wsec stepper[^"]*\bjs\b/.test(w), 'the js class is added by the script, not the page');
+  const items = [...w.matchAll(/<li class="step" id="step-(\d+)"/g)].map((m) => m[1]);
+  assert.deepEqual(items, ['1', '2', '3'], 'every step is a list item in an <ol>');
+  assert.match(w, /<ol class="steps"><li class="step" id="step-1">/);
+  assert.ok(!/<li class="step[^>]*hidden/.test(w), 'no step is hidden by markup');
+  assert.match(w, /<p class="stepbtns" hidden><button type="button" data-go="-1">← Back<\/button> <span class="stepcount">Step 1 of 3<\/span> <button type="button" data-go="1">Next →<\/button><\/p>/, 'Back / Next stay hidden without the script');
+  assert.match(w, /<nav class="stepnav" aria-label="Steps"><a href="#step-1">1\. Seed INV-42<\/a><a href="#step-2">2\. Press Reparse<\/a><a href="#step-3">3\. Open the list<\/a><\/nav>/, 'step chips are plain anchors');
+  const css = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  assert.match(css, /\.stepper\.js \.step\{display:none\}/);
+  assert.match(css, /\.stepper\.js \.step\.on\{display:block\}/);
+  assert.ok(!/(^|\})\.step\{[^}]*display:none/.test(css), 'steps are only hidden under .js');
+  assert.match(html, /stepper\.classList\.add\('js'\);\s*btns\.hidden = false;/, 'the script turns the stepper on');
+});
+
+test('walkthrough text is escaped and holds no verdict words', () => {
+  const evil = '<img src=x onerror=alert(1)>';
+  const src = MIN_WALK({ record: `### One record, step by step\n#### 1. ${evil}\n##### Did\n${evil}\n##### State\n::: state ${evil}\n| a |\n|---|\n| ==${evil}== |\n:::\n##### Rule\n${evil} [1.1](#item-1-1)\n##### Screen\n${evil}\n`, rules: `### The rules\n#### ${evil}\n${evil} [1.1](#item-1-1)\n` });
+  const html = render(src, { baseDir: tmp, warn: () => {} });
+  assert.ok(!html.includes('<img src=x'), 'raw tag leaked');
+  assert.ok(html.includes('<mark>&lt;img src=x onerror=alert(1)&gt;</mark>'));
+  for (const level of ['medium', 'full']) {
+    const text = unesc(walkOf(renderFixture({ level }).html));
+    assert.ok(!/✅|⚠|❌|\bscores?\b|\bverdict\b|\bproven\b|\bbroken\b|\blooks good\b|\bworks\b|\bclean\b|\bnice\b|\bgreen\b/i.test(text), `${level}: verdict wording in the walkthrough`);
+  }
+});

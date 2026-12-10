@@ -20,6 +20,144 @@ Reparse now re-runs the extractor, which applies the discount per line in the sh
 - "show the test failing at base" → the run in [1.1](#item-1-1) now holds the base run and the HEAD run.
 - "the bench claim reads like a guess" → [2.2](#item-2-2) now says what was measured and what was not.
 
+## Walkthrough
+
+Live run on a seeded, disposable copy (app on 127.0.0.1:55611, its own SQLite file), torn down after the check.
+
+### The idea
+
+One invoice with two lines; the desk carries a bundle discount of 25.
+
+#### Before
+
+| Line | Price | Discount | Counted |
+|---|---|---|---|
+| Desk | 100 | 25 | 100 |
+| Chair | 45 | 0 | 45 |
+| **Total** | | | 145 |
+
+The discount sat on the sum and was lost for a bundle line.
+
+#### After
+
+| Line | Price | Discount | Counted |
+|---|---|---|---|
+| Desk | 100 | 25 | ==75== |
+| Chair | 45 | 0 | 45 |
+| **Total** | | | ==120== |
+
+Each line takes its own discount before tax.
+
+#### What it means
+
+Every invoice with a bundle line gets the lower total on reparse; nothing in the UI computes it.
+
+### One record, step by step
+
+INV-42, because it passes through all three rules: the stored total, the kept note and the list.
+
+#### 1. Seed INV-42
+
+##### Did
+
+Seeded INV-42 with the total the old code stored and a note a person wrote.
+
+##### State
+
+::: state invoices after the seed
+| id | total | status | note | api_key |
+|---|---|---|---|---|
+| 42 | 145 | parsed | call vendor | ‹redacted› |
+:::
+
+##### Rule
+
+Nothing has run yet: the stored total is the old one ([1.1](#item-1-1)).
+
+##### Screen
+
+::: screenshot assets/reparse-before.jpg
+INV-42 before reparse: total 145, with the Reparse button.
+:::
+
+#### 2. Press Reparse
+at: 0:12
+
+##### Did
+
+Pressed **Reparse** on INV-42.
+
+##### State
+
+::: state invoices and audit events after Reparse
+| id | total | status | note |
+|---|---|---|---|
+| 42 | ==120== | parsed | call vendor |
+
+| event | invoice | by |
+|---|---|---|
+| ==invoice.reparsed== | ==42== | ==demo user== |
+:::
+
+##### Rule
+
+The total comes from the shared resolver ([1.1](#item-1-1)); the note a person wrote is kept ([1.3](#item-1-3)).
+
+##### Screen
+
+::: screenshot assets/invoice-42.jpg
+INV-42 after reparse: total 120.
+:::
+
+#### 3. Open the list
+
+##### Did
+
+Opened the invoice list without reloading.
+
+##### Rule
+
+The list reads the stored total ([1.2](#item-1-2)).
+
+##### Not yet shown
+
+The list kept 145 until a reload: nothing refreshes the list query yet. No test covers it; see [1.2](#item-1-2).
+
+### Where it shows
+
+::: screenshot assets/invoice-list.jpg
+Invoice list: INV-42 reads 120 after a reload.
+:::
+
+::: screenshot assets/invoice-42.jpg
+Invoice page: total 120 after reparse.
+:::
+
+### The rules
+
+#### Totals come from one place
+
+The shared resolver computes every total; reparse re-runs it and the UI only reads it. [1.1](#item-1-1)
+
+#### The endpoint answers with the stored record
+
+`POST /invoices/:id/reparse` returns the row it stored. [2.1](#item-2-1)
+
+#### A person's note survives
+
+Reparse rewrites the totals, never the note. [1.3](#item-1-3)
+
+### Not in this change
+
+- The list refreshing by itself ([1.2](#item-1-2)).
+- Timing at 500 invoices ([2.2](#item-2-2)).
+
+### Proof it runs
+
+- On a1b2c3d: 4 resolver tests and 1 reparse test ran, 0 failed ([1.1](#item-1-1), [1.3](#item-1-3)).
+- New test `resolveTotal › bundle discount` fails at base 9f8e7d6 ([1.1](#item-1-1)).
+- Checker: a thread on a second model replayed each step on the live run.
+
 ## 1. Invoice page
 covers: the invoice detail and list screens after a reparse
 at: 0:00

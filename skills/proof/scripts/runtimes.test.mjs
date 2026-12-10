@@ -100,12 +100,14 @@ test('the checker brief is an interface: every runtime term is filled by the aut
   const md = fs.readFileSync(path.join(SKILL, 'references/checker.md'), 'utf8');
   const brief = md.slice(md.indexOf('```markdown\n') + 12, md.indexOf('\n```\n', md.indexOf('```markdown')));
   assert.ok(!/\*\*[a-z ]+\*\*/.test(brief), 'no glossary term left for the checker to resolve');
-  const author = ['<P>', '<C>', '<skill dir>', '<repo path>', '<commit>', '<base branch>', '<base sha>', '<apps>', '<browser>'];
+  const author = ['<P>', '<C>', '<skill dir>', '<repo path>', '<commit>', '<base branch>', '<base sha>', '<apps>', '<live>', '<browser>'];
   const checker = ['<tmp dir>', '<test files>', '<n>', '<W>'];
   const found = [...new Set(brief.match(/<[a-z][a-z ]*>|<[A-Z]>/g))];
   for (const p of found) assert.ok(author.includes(p) || checker.includes(p), `unknown placeholder ${p}`);
   for (const p of author) assert.ok(found.includes(p), `the author fills ${p}`);
   assert.match(brief, /^Browser: +<browser>/m);
+  assert.match(brief, /^Live run: +<live>/m);
+  assert.match(brief, /replay every step in order/, 'the checker replays the walkthrough on the live run');
   assert.match(brief, /^Replay: /m);
   assert.ok(!/cp -R <P>\/assets <C>\/assets/.test(brief), 'never copies into an existing assets/');
   assert.match(brief, /mkdir <C>\/pass-<n>/);

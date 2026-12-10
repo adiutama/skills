@@ -1,6 +1,6 @@
 # proof.md — the document
 
-`proof.md` is Markdown with front matter, fixed headings and `:::` cells. `scripts/render.mjs` turns it into one offline `proof.html`; [fixtures/sample/proof.md](../scripts/fixtures/sample/proof.md) is a complete example with two chapters.
+`proof.md` is Markdown with front matter, fixed headings and `:::` cells. `scripts/render.mjs` turns it into one offline `proof.html`: the walkthrough on top (levels `medium` and `full`), then the index and the chapters. [fixtures/sample/proof.md](../scripts/fixtures/sample/proof.md) is a complete example: a three-step walkthrough and two chapters.
 
 ## Shape
 
@@ -22,6 +22,25 @@ video: assets/tour.mp4
 
 ## Since your feedback
 - "<the user's point>" → what changed → [1.2](#item-1-2)
+
+## Walkthrough
+### The idea
+#### Before
+#### After
+#### What it means
+### One record, step by step
+#### 1. <what was done>
+at: 0:12
+##### Did
+##### State
+##### Rule
+##### Screen
+##### Not yet shown
+### Where it shows
+### The rules
+#### <rule>
+### Not in this change
+### Proof it runs
 
 ## 1. Invoice page
 covers: the invoice detail and list screens after a reparse
@@ -46,17 +65,47 @@ The list after reparse: INV-42 reads 120.
 - …
 ````
 
-- **Front matter.** `proof` is the slug and, with `commit`, keys saved comments. `checked` is who verified the Results (`self` renders as "self-checked"; missing renders as "not checked yet"). `level` is `min`, `medium` or `full` (the CLI's `--level` wins). `video` is the narrated tour for `full`. One `key: value` per line.
-- **Headings are structure.** `## Abstract`, `## Since your feedback` (only on an update) and `## <n>. <title>` chapters; inside a chapter `### Screens`, `### <n>.<k> <title>` items, `### Found by the checker`, `### Limits & gaps`; inside an item `#### Plan`, `#### Claim`, `#### Result`, `#### Not yet shown`, `#### changed:`. Any other `##`–`####` heading is an error, so use bold text for headings inside prose. A `# ` line is ignored: the renderer builds the index.
-- **Chapter lines.** Right under the chapter heading: `covers:` (one line on what the chapter covers; it is also the slide's line), `minutes:` (optional; otherwise estimated from words and screens), `at:` (the chapter's start in the tour video, `m:ss`).
-- **Ids.** Items are numbered `<chapter>.<k>`; the renderer refuses an item numbered for another chapter and any duplicate. Feedback, `analysis.md` and `progress.md` use these ids, so never renumber between a round of feedback and its rebuild.
+- **Front matter.** `proof` is the slug and, with `commit`, keys saved comments. `checked` is who verified the Results and the steps (`self` renders as "self-checked"; missing renders as "not checked yet"). `level` is `min`, `medium` or `full` (the CLI's `--level` wins). `video` is the narrated walkthrough for `full`. One `key: value` per line.
+- **Headings are structure.** `## Abstract`, `## Since your feedback` (only on an update), `## Walkthrough` and `## <n>. <title>` chapters; the walkthrough's headings are in [Walkthrough](#walkthrough); inside a chapter `### Screens`, `### <n>.<k> <title>` items, `### Found by the checker`, `### Limits & gaps`; inside an item `#### Plan`, `#### Claim`, `#### Result`, `#### Not yet shown`, `#### changed:`. Any other `##`–`#####` heading is an error, so use bold text for headings inside prose. A `# ` line is ignored: the renderer builds the index.
+- **Chapter lines.** Right under the chapter heading: `covers:` (one line on what the chapter covers, shown in the index), `minutes:` (optional; otherwise estimated from words and screens), `at:` (optional: where the video shows this chapter, `m:ss`).
+- **Ids.** Items are numbered `<chapter>.<k>`, steps `<n>` from 1; the renderer refuses an item numbered for another chapter, a step out of order and any duplicate. Feedback, `analysis.md` and `progress.md` use these ids (`1.2`, `Step 2`), so never renumber between a round of feedback and its rebuild.
+- **Links** into the page use its anchors: `#item-<n>-<k>`, `#ch-<n>`, `#step-<n>`, `#walkthrough`, `#index`. A link to an anchor the page lacks is a warning.
 - **Prose** is plain Markdown at full width: paragraphs, lists, quotes, tables, links, fenced code. Images (`![alt](assets/x.jpg)`) follow the asset rules below.
+
+## Walkthrough
+
+The top of the page at `medium` and `full`: the change in one sitting, before the chapters. It links into them for the detail; it never replaces them. Six sections, all required, in this order:
+
+| Section | Holds |
+|---|---|
+| `### The idea` | The one core change on a tiny worked example: `#### Before` and `#### After`, each a few rows or values (a small table, 2–5 rows) with one line under it; `#### What it means` (optional), one line. Mark what differs in After as `==value==`. |
+| `### One record, step by step` | One line on which record and why, then the steps (below). For work with no UI or data, follow one input through the code: `### One input, step by step`, each step a call, its output as state. |
+| `### Where it shows` | A `screenshot` cell per screen the change touches, one caption line each; rendered as a gallery. No screen → one line saying so. |
+| `### The rules` | One `#### <rule>` card per rule the change makes: the rule in one or two sentences, and a link to the item that proves it (`[1.2](#item-1-2)`) or its chapter. A card without one is an error. |
+| `### Not in this change` | What was left out, plainly, each linked to its item or gap. |
+| `### Proof it runs` | The suite on the exact tree (command, counts), the new tests, who checked, the review record; each linked into the chapters. Counts and names, no verdicts. |
+
+### Steps
+
+`#### <n>. <what was done>` (numbered from 1, a few words), optional `at: m:ss` under it for the video, then these parts:
+
+| Part | Holds |
+|---|---|
+| `##### Did` | What was done in the live run, in the user's terms ("Approved January's invoice on its page"). |
+| `##### State` | The state after the step, read from the live run: one or more `state` cells (the rows, the audit events, the output). Mark each changed cell `==value==`; a new row has every cell marked. |
+| `##### Rule` | The rule that fired, in one or two sentences, linked to the item that proves it. |
+| `##### Screen` | A `screenshot` cell of the screen after the step; or, when the step has no screen, one line saying why ("shown in step 6's screenshot", "an API call"). |
+| `##### Not yet shown` | Only when the step could not be done or confirmed live: what, why, and the tests that cover it. State and Screen may then be left out. |
+
+**Pick the record** that passes through the most of the change's rules, so one walk shows most of them; say in the section's first line which record and why. Seed it in the live run ([live-run.md](live-run.md)); never a real customer's record. Keep to the main flow: 3–7 steps. A step that couldn't be done live stays in its place with Not yet shown, so the walk is not silently shorter than the flow.
+
+Rendered without JS, the steps are one numbered list; with JS, one step at a time with step chips and Back / Next.
 
 ## Chapters
 
 Cut chapters by screen or area the user knows (a page, a flow, an endpoint), not by commit or file. About 5 items each, a 10–15 minute read, so the user can read one per sitting. Each chapter stands alone: name what it needs instead of pointing back to earlier chapters. The user reads all of it; don't summarise items away to make a chapter shorter, split it instead.
 
-**Screens** holds the chapter's key screenshots, each with one line saying what it shows. Show every changed screen in each state that matters (empty, filled, error, read-only, narrow width) — screens carry most of the review. The first two become the chapter's slide.
+**Screens** holds the chapter's key screenshots, each with one line saying what it shows. Show every changed screen in each state that matters (empty, filled, error, read-only, narrow width) — screens carry most of the review.
 
 ## Items
 
@@ -79,6 +128,7 @@ What the checker saw itself, never the author's report of it. Each piece of evid
 | screenshot | the real screen after the steps, settled (no spinner); a caption saying what it shows; taken or looked at by the checker |
 | run | the exact command and its output, trimmed, not edited; long output collapses after 30 lines, so keep the lines that matter near the top |
 | request | `curl -sS -i --max-time 30`, the request and the response, pretty-printed body, secrets `‹redacted›` |
+| state | the rows, audit events or output after a step, read from the live run as a small table: only the columns that matter, changed cells `==marked==`, secrets `‹redacted›`; the read query as the replay in the text under it |
 | code | the file at `path:start-end` as it is in the stamped tree, only the lines that matter (≤ ~30), followed by the test that pins it |
 | diagram | a mermaid or svg fence; mermaid is shown as highlighted source, so keep it readable as text |
 | video | `assets/…mp4`, for behaviour a still can't show (a transition, a sequence) |
@@ -108,6 +158,7 @@ A cell opens with `::: <type> <argument>` on its own line and closes with a line
 | `run` | the exact command | the output in a fence (`text`, or `diff` for a diff) and optional prose |
 | `request` | `METHOD /path → status` | the request and the response in `http` fences |
 | `screenshot` | `assets/<file>` | one caption line |
+| `state` | what was read (`invoices after step 2`) | one or more Markdown tables, optional prose (the read query) |
 | `video` | `assets/<file>.mp4` | one caption line: length and what it shows |
 | `diagram` | none | a `mermaid` or `svg` fence |
 
@@ -119,11 +170,11 @@ Screenshots and images are paths relative to `proof.md` under `assets/` and are 
 
 ## Renderer
 
-`node scripts/render.mjs <P>/proof.md [--out <file>] [--level min|medium|full]` prints the path it wrote. It exits 1 with a line number on a malformed source and prints warnings (missing or invalid assets, `full` without a video, a run or request replay holding a `<placeholder>`) on stderr; the page shows those as missing instead of dropping them, and `full` without a video as a Not yet shown tour above the slides. It reads `progress.md` beside `proof.md` for the read marks (`- chapter <n>: read <date>`). Tests: `node --test 'skills/proof/scripts/*.test.mjs'` from the repo root.
+`node scripts/render.mjs <P>/proof.md [--out <file>] [--level min|medium|full]` prints the path it wrote. It exits 1 with a line number on a malformed source (a walkthrough section missing or out of order, a step without its parts, a rule card that links nowhere) and prints warnings (missing or invalid assets, `medium` or `full` without a walkthrough, `full` without a video, a run or request replay holding a `<placeholder>`, a state column named like a secret holding a value, a link to an anchor the page lacks) on stderr; the page shows those as missing instead of dropping them: a missing walkthrough or video is a Not yet shown box in its place. It reads `progress.md` beside `proof.md` for the read marks (`- chapter <n>: read <date>`). Tests: `node --test 'skills/proof/scripts/*.test.mjs'` from the repo root.
 
 ## Comment boxes
 
-Feedback normally comes through the chat. As a second path, each item and chapter has a small Comment button, and the index a note on the whole proof; once any comment exists a bar offers **Copy feedback**, which builds this message for the user to paste:
+Feedback normally comes through the chat. As a second path, each item, chapter and walkthrough step has a small Comment button (and one for the walkthrough as a whole), and the index a note on the whole proof; once any comment exists a bar offers **Copy feedback**, which builds this message for the user to paste:
 
 ```markdown
 Feedback on proof `invoice-reparse` @ a1b2c3d
@@ -132,6 +183,7 @@ Overall: <note on the whole proof>
 
 - **1.2** (The list shows the new total without a reload): <comment>
 - **Chapter 2** (Reparse API): <comment>
+- **Step 2** (Press Reparse): <comment>
 ```
 
 Comments are saved in the browser per proof and commit. A pasted message is feedback like any other: record it as in Record (SKILL.md), each point word for word into `feedback.md`. When recording was off it turns it on, and it stays on until the user says a bare "done" or `analyse`; analyse nothing before `analyse`.
