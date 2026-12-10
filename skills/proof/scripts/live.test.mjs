@@ -450,3 +450,85 @@ test('(R8) the guard decides expiry again under the lock: a renewal that wins th
   live('down', r.L);
   assertGone(r);
 });
+
+// ---------- round 5 ----------
+
+test('(R9) no pid file, no command: an unwritable pid file stops the exec, and a start that left a log but no pid file ends partial', async () => {
+  const d = proof();
+  const r = up(d);
+  fs.mkdirSync(path.join(r.L, 'job.pid')); // the child can't write its pid file
+  const ran = path.join(d, 'ran');
+  const st = live('start', r.L, 'job', '--cwd', d, '--', 'sh', '-c', `touch '${ran}'; sleep 30`);
+  assert.equal(st.status, 1);
+  assert.match(st.stderr, /exited at once/);
+  await sleep(200);
+  assert.ok(!fs.existsSync(ran), 'the command never ran');
+  fs.rmSync(path.join(r.L, 'job.pid'), { recursive: true });
+
+  // An entry whose start opened its log and then died before any pid file was written.
+  const run = r.run(); run.procs.push({ name: 'ghost', argv: ['x'], cwd: d, status: 'starting', port: null, log: path.join(r.L, 'ghost.log') });
+  fs.writeFileSync(path.join(r.L, 'run.json'), JSON.stringify(run));
+  fs.writeFileSync(path.join(r.L, 'ghost.log'), '');
+  fs.mkdirSync(path.join(r.L, 'data')); fs.writeFileSync(path.join(r.L, 'data/app.db'), 'x');
+  const dn = live('down', r.L);
+  assert.equal(dn.status, 1);
+  assert.match(dn.stdout, /ghost: its start opened .* but left no pid file, so it may have started/);
+  assert.ok(fs.existsSync(path.join(r.L, 'data/app.db')), 'data kept');
+});
+
+test('(R10) the lock is published whole, an empty lock is held, only your own lock is released, and a detected double owner keeps the files', async () => {
+  const { acquire, holds, release } = await import(LIVE);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-lock-'));
+  const f = path.join(dir, 'x.lock');
+  fs.writeFileSync(f, '');
+  assert.equal(acquire(f), null, 'an empty lock counts as held');
+  fs.rmSync(f);
+  const mine = acquire(f);
+  assert.ok(mine && fs.readFileSync(f, 'utf8') === mine && holds(f, mine), 'written whole before it has the lock name');
+  fs.writeFileSync(f, 'someone else');
+  release(f, mine);
+  assert.equal(fs.readFileSync(f, 'utf8'), 'someone else', 'a lock that is no longer ours is not removed');
+  assert.deepEqual(fs.readdirSync(dir), ['x.lock'], 'no temp file left');
+
+  const d = proof();
+  const r = up(d);
+  const writers = Array.from({ length: 40 }, () => new Promise((res) => spawn(process.execPath, [LIVE, 'touch', r.L], { stdio: 'ignore' }).on('exit', res)));
+  assert.ok((await Promise.all(writers)).every((c) => c === 0));
+  assert.ok(!fs.readdirSync(r.L).some((x) => x.includes('.lock')), 'no lock, temp or conflict file after 40 parallel writers');
+  // The accepted 3+-takeover race, once detected, keeps the files for a retry.
+  fs.writeFileSync(path.join(r.L, '.state.lock.conflict'), 'moved a live lock aside and could not put it back\n');
+  fs.mkdirSync(path.join(r.L, 'data')); fs.writeFileSync(path.join(r.L, 'data/app.db'), 'x');
+  const dn = live('down', r.L);
+  assert.equal(dn.status, 1);
+  assert.match(dn.stdout, /not ours alone .*nothing deleted, retry/);
+  assert.ok(fs.existsSync(path.join(r.L, 'data/app.db')), 'data kept');
+  assert.equal(live('down', r.L).status, 0, 'the retry runs under a clean lock');
+  assertGone(r);
+});
+
+test('(R11) a process left alive by one teardown is remembered by its identity: the retry stays partial until it is gone', async () => {
+  const d = proof();
+  // A worker in the app's group that leaves the group on SIGTERM and keeps running.
+  fs.writeFileSync(path.join(d, 'app.mjs'), `import { spawn as spawnWorker } from 'node:child_process';
+spawnWorker('perl', ['-e', 'use POSIX; $SIG{TERM} = sub { POSIX::setsid() }; sleep 1 while 1'], { stdio: 'ignore' });
+${APP}`);
+  const r = up(d);
+  assert.equal(live('ready', r.L, 'app', '--path', '/', '--marker', r.RUN_ID).status, 0);
+  await sleep(200);
+  const app = r.run().procs[1];
+  const worker = group(app.pgid).map(([p]) => p).find((p) => spawnSync('ps', ['-o', 'command=', '-p', String(p)], { encoding: 'utf8' }).stdout.includes('perl'));
+  assert.ok(worker, 'the worker runs in the app group');
+  fs.mkdirSync(path.join(r.L, 'data')); fs.writeFileSync(path.join(r.L, 'data/app.db'), 'x');
+  const first = live('down', r.L);
+  assert.equal(first.status, 1, first.stdout);
+  assert.ok(alive(worker), 'not signalled once it left the group');
+  assert.ok(r.run().unresolved.some((u) => u.pid === worker && u.lstart), 'its identity is in run.json');
+  const second = live('down', r.L);
+  assert.equal(second.status, 1, 'the retry still sees it');
+  assert.match(second.stdout, new RegExp(`pid ${worker} .*left by an earlier teardown, still runs`));
+  assert.ok(fs.existsSync(path.join(r.L, 'data/app.db')), 'data kept on the retry');
+  process.kill(worker, 'SIGKILL');
+  while (alive(worker)) await sleep(50);
+  assert.equal(live('down', r.L).status, 0, 'gone → stopped');
+  assert.ok(!fs.existsSync(path.join(r.L, 'data')), 'only now the data goes');
+});

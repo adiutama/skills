@@ -82,29 +82,44 @@ const ownerAlive = (held) => {
   const [pid, ...ls] = held.split(' ');
   return !!started({ pid: Number(pid), lstart: ls.join(' ') });
 };
-function acquire(f) {
+// The lock is written whole to a temp file, then link()ed into place: it never exists half-written.
+// An empty or unreadable lock counts as held. A takeover that moved a live lock aside and can't put
+// it back (a third process took the name meanwhile) leaves <lock>.conflict, so teardown keeps the files.
+export function acquire(f) {
   const mine = me();
   for (;;) {
-    try { fs.writeFileSync(f, mine, { flag: 'wx' }); return true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    const tmp = `${f}.${process.pid}.${crypto.randomBytes(3).toString('hex')}`;
+    fs.writeFileSync(tmp, mine);
+    try { fs.linkSync(tmp, f); return mine; } catch (e) { if (e.code !== 'EEXIST') throw e; } finally { fs.rmSync(tmp, { force: true }); }
     let held;
-    try { held = fs.readFileSync(f, 'utf8'); } catch (e) { if (e.code === 'ENOENT') continue; throw e; } // released meanwhile: retry
-    if (ownerAlive(held)) return false;
+    try { held = fs.readFileSync(f, 'utf8'); } catch (e) { if (e.code === 'ENOENT') continue; return null; } // released meanwhile: retry
+    if (!held.trim() || ownerAlive(held)) return null;
+    // An owner that just released and exited looks dead too: take over only a lock that is still
+    // there, unchanged, after a short grace.
+    spawnSync('sleep', ['0.05']);
+    let again;
+    try { again = fs.readFileSync(f, 'utf8'); } catch (e) { if (e.code === 'ENOENT') continue; return null; }
+    if (again !== held) continue;
     const aside = `${f}.${process.pid}.${crypto.randomBytes(3).toString('hex')}`;
     try { fs.renameSync(f, aside); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
     if (fs.readFileSync(aside, 'utf8') === held) { fs.rmSync(aside, { force: true }); continue; }
-    try { fs.linkSync(aside, f); } catch {} // moved a lock someone just took: put it back
+    try { fs.linkSync(aside, f); } catch { fs.writeFileSync(`${f}.conflict`, `${now()} ${mine} moved a live lock aside and could not put it back\n`, { flag: 'a' }); }
     fs.rmSync(aside, { force: true });
   }
 }
+// Still ours: the lock holds exactly what we wrote.
+export const holds = (f, mine) => { try { return fs.readFileSync(f, 'utf8') === mine; } catch { return false; } };
+export const release = (f, mine) => { if (holds(f, mine)) fs.rmSync(f, { force: true }); };
 
 // One writer at a time: a short lock around load → change → save, so no command saves a stale copy.
 function withState(L, fn) {
   const f = path.join(L, '.state.lock');
-  for (let i = 0; !acquire(f); i++) {
+  let mine;
+  for (let i = 0; !(mine = acquire(f)); i++) {
     if (i > 200) die(`the record of ${L} stays locked`);
     spawnSync('sleep', ['0.05']);
   }
-  try { return fn(); } finally { fs.rmSync(f, { force: true }); }
+  try { return fn(); } finally { release(f, mine); }
 }
 
 // Change the run unless a teardown has begun: then nothing but teardown may write it.
@@ -250,9 +265,9 @@ async function cmdStart(L, name, opts, argv) {
   const pidFile = path.join(L, `${name}.pid`);
   // The child writes its own pid before it execs the command, so even a start killed right after
   // the spawn leaves a pid on disk; teardown reads it for an entry that never got its identity.
-  const child = spawn('/bin/sh', ['-c', 'echo $$ > "$0"; exec "$@"', pidFile, ...argv], { cwd: p.cwd, detached: true, stdio: ['ignore', out, out],
+  const child = spawn('/bin/sh', ['-c', 'echo $$ > "$0" && exec "$@"', pidFile, ...argv], { cwd: p.cwd, detached: true, stdio: ['ignore', out, out],
     env: { ...process.env, PROOF_LIVE_RUN: L, PROOF_RUN_ID: path.basename(L) } });
-  if (child.pid) fs.writeFileSync(pidFile, `${child.pid}\n`);
+  try { if (child.pid) fs.writeFileSync(pidFile, `${child.pid}\n`); } catch {} // the child's own write decides whether it runs
   child.on('error', (e) => die(`${name} did not start: ${e.message}`));
   child.unref();
   Object.assign(p, record(child.pid), { status: 'running' });
@@ -371,22 +386,27 @@ function cmdTouch(arg, opts) {
 
 const lockFile = (L) => path.join(L, '.down.lock');
 const lockOwnerAlive = (L) => { try { return ownerAlive(fs.readFileSync(lockFile(L), 'utf8')); } catch { return false; } };
-const lock = (L) => acquire(lockFile(L)); // false: someone is tearing it down now
+const lock = (L) => acquire(lockFile(L)); // null: someone is tearing it down now
 
 // Stops only what still has its recorded identity, checked again right before every signal: the
 // recorded process and the members of its group (snapshotted while it still leads the group), and
 // its recorded listener. A reused pid, or a group whose leader is gone, is reported and never signalled.
-export function stopProc(p, left, notes, s = sys) {
+export function stopProc(p, left, notes, s = sys, keep = []) {
   if (!p.pid) return;
+  // what is left alive is saved with its identity, so a retry re-checks it instead of forgetting it
+  const hold = (msg, ...pids) => {
+    left.push(msg);
+    for (const pid of pids) { const c = s.ident(pid); if (c) keep.push({ name: p.name, pid, lstart: c.lstart }); }
+  };
   const leader = same(p, s);
   const cur = s.ident(p.pid);
   if (!leader && cur?.lstart === p.lstart) {
-    left.push(`${p.name}: pid ${p.pid} started as recorded but its command line is now "${cur.cmd}", not "${p.cmd}"; not signalled, check it by hand`);
+    hold(`${p.name}: pid ${p.pid} started as recorded but its command line is now "${cur.cmd}", not "${p.cmd}"; not signalled, check it by hand`, p.pid);
   } else if (!leader && cur) {
     notes.push(`${p.name}: pid ${p.pid} is now another process (${cur.cmd}, started ${cur.lstart}); not this run's, left alone`);
   } else if (!leader && p.pgid) {
     const rest = s.groupMembers(p.pgid).filter((x) => x !== p.listener?.pid);
-    if (rest.length) left.push(`${p.name}: process group ${p.pgid} still has pids ${rest.join(' ')} but its recorded leader is gone, so they can't be identified as this run's; not signalled`);
+    if (rest.length) hold(`${p.name}: process group ${p.pgid} still has pids ${rest.join(' ')} but its recorded leader is gone, so they can't be identified as this run's; not signalled`, ...rest);
   }
   const targets = [];
   const add = (t) => { if (t.lstart && !targets.some((x) => x.pid === t.pid && x.lstart === t.lstart)) targets.push(t); };
@@ -406,30 +426,38 @@ export function stopProc(p, left, notes, s = sys) {
     if (!anyAlive()) break;
   }
   for (const t of targets) {
-    if (same(t, s)) left.push(`${p.name}: pid ${t.pid} (${t.cmd}) still running`);
-    else if (started(t, s)) left.push(`${p.name}: pid ${t.pid} is still running but changed its command line or process group while stopping (now "${s.ident(t.pid)?.cmd}"); not signalled, check it by hand`);
+    if (same(t, s)) hold(`${p.name}: pid ${t.pid} (${t.cmd}) still running`, t.pid);
+    else if (started(t, s)) hold(`${p.name}: pid ${t.pid} is still running but changed its command line or process group while stopping (now "${s.ident(t.pid)?.cmd}"); not signalled, check it by hand`, t.pid);
   }
   if (leader) {
     const rest = s.groupMembers(p.pgid).filter((x) => !targets.some((t) => t.pid === x));
-    if (rest.length) left.push(`${p.name}: process group ${p.pgid} still has pids ${rest.join(' ')} that started while it was stopping; not identified, not signalled`);
+    if (rest.length) hold(`${p.name}: process group ${p.pgid} still has pids ${rest.join(' ')} that started while it was stopping; not identified, not signalled`, ...rest);
   }
   p.status = 'stopped';
 }
 
 // An entry recorded before its spawn but never given its identity: its pid file says which pid it
-// got. Anything alive under that pid or its group may be the run's: reported, never signalled.
-function unrecorded(p, L, left, s = sys) {
+// got. Anything alive under that pid or its group may be the run's: reported, never signalled. No
+// pid file but a log (opened just before the spawn) means it may have started unseen: also left.
+function unrecorded(p, L, left, keep, s = sys) {
   const f = path.join(L, `${p.name}.pid`);
   for (let i = 0; i < 20 && !fs.existsSync(f); i++) s.pause(100); // a start may be between record and spawn
   let pid;
   try { pid = Number(fs.readFileSync(f, 'utf8').trim()); } catch {}
-  if (!pid) return;
+  if (!pid) {
+    if (p.log && fs.existsSync(p.log)) left.push(`${p.name}: its start opened ${p.log} but left no pid file, so it may have started; not identified, check it by hand`);
+    return;
+  }
   const alive = [...new Set([...(s.ident(pid) ? [pid] : []), ...s.groupMembers(pid)])];
-  if (alive.length) left.push(`${p.name}: started but never recorded with its identity; pid ${pid} or its group (${alive.join(' ')}) is alive and may be this run's: not signalled, check it by hand`);
+  if (alive.length) {
+    left.push(`${p.name}: started but never recorded with its identity; pid ${pid} or its group (${alive.join(' ')}) is alive and may be this run's: not signalled, check it by hand`);
+    for (const x of alive) { const c = s.ident(x); if (c) keep.push({ name: p.name, pid: x, lstart: c.lstart }); }
+  }
 }
 
 function down(L, { self, ifExpired = false } = {}) {
-  if (!lock(L)) {
+  const mine = lock(L);
+  if (!mine) {
     for (let i = 0; i < 300 && !DONE.includes(load(L).status) && lockOwnerAlive(L); i++) spawnSync('sleep', ['0.1']);
     if (DONE.includes(load(L).status) || lockOwnerAlive(L)) return load(L); // done, or still another's teardown
     return down(L, { self }); // its owner died mid-way: take it over
@@ -442,25 +470,35 @@ function down(L, { self, ifExpired = false } = {}) {
     if (r.status !== 'stopped') { r.status = 'stopping'; save(r); }
     return r;
   });
-  if (!run || run.status === 'stopped') { fs.rmSync(lockFile(L), { force: true }); return run; }
-  const left = []; const notes = [];
+  if (!run || run.status === 'stopped') { release(lockFile(L), mine); return run; }
+  const left = []; const notes = []; const keep = [];
+  // What an earlier teardown left alive, by its saved identity: still running → still left.
+  for (const u of run.unresolved ?? []) {
+    if (started(u)) { left.push(`${u.name}: pid ${u.pid} (started ${u.lstart}), left by an earlier teardown, still runs; not signalled, check it by hand`); keep.push(u); }
+  }
   for (const p of [...run.procs].reverse()) {
     if (self && p.pid === self) { p.status = 'stopped'; continue; }
-    if (!p.pid) { unrecorded(p, L, left); p.status = 'stopped'; continue; }
-    stopProc(p, left, notes);
+    if (!p.pid) { unrecorded(p, L, left, keep); p.status = 'stopped'; continue; }
+    stopProc(p, left, notes, sys, keep);
   }
   for (const port of run.ports) {
     for (const pid of listeners(port)) {
-      const mine = run.procs.some((p) => (p.listener?.pid === pid && same(p.listener)) || (same(p) && ident(pid)?.pgid === p.pgid));
-      if (mine) left.push(`port ${port}: still held by this run's pid ${pid}`);
+      const ours = run.procs.some((p) => (p.listener?.pid === pid && same(p.listener)) || (same(p) && ident(pid)?.pgid === p.pgid));
+      if (ours) left.push(`port ${port}: still held by this run's pid ${pid}`), keep.push({ name: `port ${port}`, pid, lstart: ident(pid)?.lstart });
       else notes.push(`port ${port}: held by pid ${pid} (${ident(pid)?.cmd ?? 'gone'}), which is not this run's; left alone`);
     }
   }
+  // Two owners of a lock (the out-of-scope takeover race happened): another process may have acted
+  // on the run meanwhile, so this pass deletes nothing; the retry runs under a clean lock.
+  const conflicts = fs.readdirSync(L).filter((x) => x.endsWith('.lock.conflict'));
+  if (!holds(lockFile(L), mine) || conflicts.length) {
+    left.push(`the teardown lock was not ours alone (${conflicts.join(', ') || '.down.lock changed hands'}); nothing deleted, retry`);
+    for (const c of conflicts) { notes.push(fs.readFileSync(path.join(L, c), 'utf8').trim()); fs.rmSync(path.join(L, c), { force: true }); }
+  }
   // Something of the run is still up: keep its data, logs, socket dir and current for the retry.
   if (!left.length) {
-    const keep = new Set(['run.json', 'live.md', '.down.lock', '.state.lock']);
     for (const f of fs.readdirSync(L)) {
-      if (keep.has(f) || f.startsWith('seed.')) continue;
+      if (['run.json', 'live.md'].includes(f) || f.startsWith('.down.lock') || f.startsWith('.state.lock') || f.startsWith('seed.')) continue;
       fs.rmSync(path.join(L, f), { recursive: true, force: true });
     }
     if (/^\/tmp\/proof-[A-Za-z0-9]{6}$/.test(run.sock)) fs.rmSync(run.sock, { recursive: true, force: true });
@@ -468,9 +506,9 @@ function down(L, { self, ifExpired = false } = {}) {
     const cur = path.join(run.proof, 'live', 'current');
     try { if (fs.readlinkSync(cur) === run.id) fs.rmSync(cur); } catch {}
   }
-  Object.assign(run, { left, notes, status: left.length ? 'partial' : 'stopped', stopped: now() });
+  Object.assign(run, { left, notes, unresolved: keep, status: left.length ? 'partial' : 'stopped', stopped: now() });
   withState(L, () => save(run));
-  fs.rmSync(lockFile(L), { force: true });
+  release(lockFile(L), mine);
   return run;
 }
 
