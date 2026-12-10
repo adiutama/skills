@@ -4,7 +4,7 @@ Send this brief to the **checker** with every author placeholder filled. The che
 
 - `<C>`: the **checker storage**.
 - `<apps>`: the URLs and how to reach them, test accounts; "disposable" when mutating requests are allowed.
-- `<live>`: the live run from `<L>/live.md` ([live-run.md](live-run.md)): its app URL, the `read:` and `reset:` commands, the test accounts, and "disposable"; or "none: <why>" when there is no live run (the work has no UI or data; the walkthrough then follows one input through the code and the checker reruns it).
+- `<live>`: the live run as `<P>/live/use.md` writes it out ([live-run.md](live-run.md)): the app URL as `$(cat <P>/live/current/url)`, the `read:`, `reset:` and check (`node <skill dir>/scripts/live.mjs check <P>`) commands, the test accounts, and "disposable". Start a fresh run with `sh <P>/live/up.sh` before sending the brief or a re-check. Or "none: <why>" when there is no live run (the work has no UI or data; the walkthrough then follows one input through the code and the checker reruns it).
 - `<browser>`: your **browser** term written out: the tool, the exact commands to open a page, set the viewport, act and take a JPEG screenshot, and to close it, and the skill to load if it needs one.
 
 Before sending, the only `<…>` left in the brief are the checker's own: `<W>`, `<n>`, `<tmp dir>`, `<test files>`. Where the runtime has no separate agent, run the brief yourself as a separate pass after the author pass: reread `proof.md` from the top as if someone else wrote it, follow every step (writing to `<C>` too), merge as below, and set `checked: self`.
@@ -35,9 +35,9 @@ For every item:
 6. What the author missed (a changed screen not shown, a state not covered, a behaviour the plan asked for that no item covers) goes under "### Found by the checker" in the chapter it belongs to, as a new item starting "Added by the checker:".
 
 Then the walkthrough (`## Walkthrough`), against the live run:
-7. Run its reset command, then replay every step in order, as its Did says. After each step read the state yourself with the read command and compare it with the step's State: replace any table that differs with what you read (changed cells marked `==value==`, the query under it). Take the step's screenshot yourself after the step and replace the author's; a step whose Screen says why there is none, check that reason holds.
+7. Run the Live run line's check command; when it fails, replay nothing on that run: every step goes to "##### Not yet shown" with the check's output, and check.md says so first. Otherwise run its reset command, then replay every step in order, as its Did says. After each step read the state yourself with the read command and compare it with the step's State: replace any table that differs with what you read (changed cells marked `==value==`, the query under it). Take the step's screenshot yourself after the step and replace the author's; a step whose Screen says why there is none, check that reason holds.
 8. A step you could not do or confirm live keeps its place: under its "##### Not yet shown" say what and why, and name the tests that cover it, after running them. Never drop a step or reorder the steps.
-9. Check each rule card against the item it links to: the item must show that rule. The Before and After of the idea must match the code at the stamped commit; Where it shows gets the same image check as step 5; every count under Proof it runs must be one you ran.
+9. Check each rule card against the item it links to: the item must show that rule. The idea's Before must match the code at the base <base sha> (read it with `git show`, not from the stamped tree) and its After the stamped tree; a Before written as a worked example needs no base run, only to follow from the base code; Where it shows gets the same image check as step 5; every count under Proof it runs must be one you ran.
 
 Write no verdicts and no taste: no ✅⚠️❌, no scores, no "works" or "looks good". State what was shown.
 Mutating requests only against disposable targets. Redact secrets as ‹redacted›.
@@ -58,4 +58,4 @@ The checker never writes in `<P>`; the author merges its work from the pass fold
 
 ## Re-check
 
-A re-check of the same revision (you replaced a screenshot, fixed a Claim, the user asked about an item) goes to the same checker, never a new one: tell it what you changed and which items to look at again, and that it starts a new pass as its brief says. It replies with the new pass's check.md; merge as above, from that pass only.
+A re-check of the same revision (you replaced a screenshot, fixed a Claim, the user asked about an item) goes to the same checker, never a new one: tell it what you changed and which items to look at again, and that it starts a new pass as its brief says. The live run of the first check is gone: start a fresh one first (`sh <P>/live/up.sh`, [live-run.md § Re-check and replay](live-run.md#re-check-and-replay)); its brief's Live run line still holds, since it reaches the run through `<P>/live/current`. It replies with the new pass's check.md; merge as above, from that pass only, then tear the run down.

@@ -128,7 +128,7 @@ What the checker saw itself, never the author's report of it. Each piece of evid
 | screenshot | the real screen after the steps, settled (no spinner); a caption saying what it shows; taken or looked at by the checker |
 | run | the exact command and its output, trimmed, not edited; long output collapses after 30 lines, so keep the lines that matter near the top |
 | request | `curl -sS -i --max-time 30`, the request and the response, pretty-printed body, secrets `‹redacted›` |
-| state | the rows, audit events or output after a step, read from the live run as a small table: only the columns that matter, changed cells `==marked==`, secrets `‹redacted›`; the read query as the replay in the text under it |
+| state | the rows, audit events or output after a step, read from the live run as a small table: only the columns that matter, changed cells `==marked==`, secrets `‹redacted›`; the read query as the replay in the text under it, reaching the run through `<P>/live/current` so it runs on any fresh run ([live-run.md § Walk the record](live-run.md#walk-the-record)) |
 | code | the file at `path:start-end` as it is in the stamped tree, only the lines that matter (≤ ~30), followed by the test that pins it |
 | diagram | a mermaid or svg fence; mermaid is shown as highlighted source, so keep it readable as text |
 | video | `assets/…mp4`, for behaviour a still can't show (a transition, a sequence) |

@@ -108,6 +108,8 @@ test('the checker brief is an interface: every runtime term is filled by the aut
   assert.match(brief, /^Browser: +<browser>/m);
   assert.match(brief, /^Live run: +<live>/m);
   assert.match(brief, /replay every step in order/, 'the checker replays the walkthrough on the live run');
+  assert.match(brief, /check command; when it fails, replay nothing on that run/, 'the checker trusts the live run only after its check');
+  assert.match(brief, /Before must match the code at the base <base sha>.*After the stamped tree/, 'Before is checked against the base');
   assert.match(brief, /^Replay: /m);
   assert.ok(!/cp -R <P>\/assets <C>\/assets/.test(brief), 'never copies into an existing assets/');
   assert.match(brief, /mkdir <C>\/pass-<n>/);

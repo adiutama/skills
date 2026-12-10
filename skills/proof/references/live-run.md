@@ -1,63 +1,74 @@
 # Live run
 
-A throwaway copy of the app that the walkthrough's record goes through: its own ports, its own data, synthetic seed only, stopped and removed when the proof is checked. Make runs one when the change touches a UI or data; an Update runs a new one at the new commit when a step changed. With `--from <services.md>` the record's services are the target instead, and nothing here starts or stops them.
+A throwaway copy of the app that the walkthrough's record goes through: its own ports, its own data, synthetic seed only, torn down when the proof is checked. Make runs one when the change touches a UI or data; a re-check, a replay and an Update each start a fresh one. With `--from <services.md>` the record's services are the target instead, and nothing here starts or stops them.
 
-`<L>` = `<P>/live/<run id>/`, `<run id>` = `<yyyymmdd-hhmmss>`, made with an exclusive `mkdir` (exists → a new id). Everything the run starts writes under `<L>`: data, logs, the seed, and the record `<L>/live.md`.
+This file is a safety contract plus one tested recipe (SQLite). For any other engine, apply the contract to the project's own setup (its compose file, CI services, test setup); there is no per-engine recipe to copy. `scripts/live.mjs` does the parts that must not be done by hand: run ids, ports, starting and recording processes, the readiness check, the guard and teardown. `LIVE` below is `node <skill dir>/scripts/live.mjs`.
 
-## Rules
+## Files
 
-- **Never the user's own.** Never connect to, reuse, stop or change a database, server or port you didn't start in this run: not the dev database, not a port in use, not an earlier run. A port in use is someone else's.
-- **New every time.** Each run gets new ports, a new data directory and a new database. Never copy data out of a real database, the dev one included.
-- **Loopback only.** Bind every server to `127.0.0.1`.
-- **Synthetic seed only.** Seed through the repo's factories, fixtures or seed helpers, else plain SQL; made-up names, test accounts, no real personal data.
-- **Record first, then start.** Write each process's block in `live.md` (status `starting`, its stop command) before you launch it; add its PID and start time once it runs.
-- **Mutating requests only against it.** The run is disposable: steps may create, edit and delete freely there, and nowhere else.
-- **Stop it all at the end.** Teardown leaves no process, port or data behind; only `live.md` stays, marked stopped, as the record of what ran.
+| Path | What it is |
+|---|---|
+| `<P>/live/up.sh` | Starts a fresh run of this proof at its revision and prints the app URL. Written once per revision; a re-check, a replay or the user runs it as is. |
+| `<P>/live/use.md` | How to use whichever run is up: `start: sh <P>/live/up.sh`, `app: $(cat <P>/live/current/url)`, the `read:` and `reset:` commands, test accounts, `stop: LIVE down <P>` (written out). The checker brief's Live run line comes from it. |
+| `<P>/live/seed.sql` | The seed, with `@RUN_ID@` where the run marker goes. |
+| `<P>/live/current` | Link to the run that is up; gone when none is. Replays reach the run through it, so they work on every fresh run. |
+| `<L>` = `<P>/live/<run id>/` | One run: `run.json` and `live.md` (the record), `seed.sql` (the seed with this run's id), `data/`, logs, `url`. Teardown keeps only the record and the seed. |
 
-## live.md
+## Contract
 
-```markdown
-# Live run <run id> · <repo> @ <commit>
-status: running | stopped
-app: http://127.0.0.1:<port>   (the URL the steps open)
-read: <a command that prints the state, e.g. sqlite3 -header -markdown <L>/data/app.db "<query>">
-reset: <a command that returns the data to the seed without restarting the app>
-seed: <L>/seed.sql — <what it makes, in one line>
-accounts: <test logins, or none>
+Every rule holds for every engine and every process the run starts.
 
-## <name>   (one block per process: database server, app, worker)
-command: <the exact command>
-pid: <pid> · started <ps -o lstart= -p <pid>>
-port: <port> · data: <dir> · log: <L>/<name>.log
-stop: <the exact stop command>
+1. **Never the user's own.** Never connect to, reuse, stop or change a database, server, container, volume or port the run didn't start: not the dev database, not a port in use, not another proof's run. A port in use is someone else's.
+2. **New and unique every time.** `LIVE new <P>` makes the run id (`<yyyymmdd-hhmmss>-<6 random hex>`) and `<L>`. Every name the run creates carries the run id: database, container, volume, compose project. A new data directory under `<L>/data/` and a new database each time; never copy data out of a real database, the dev one included.
+3. **Loopback only, side listeners included.** Every listener binds `127.0.0.1` on a port from `LIVE port <L>`. Turn off or bind any second listener the server opens by default (MySQL's X Plugin on 33060, admin and metrics ports, debuggers); a container publishes only `127.0.0.1:<port>:…`. `LIVE ready` fails when the process group listens anywhere else.
+4. **Short socket dir.** A server that makes a Unix socket puts it in `$SOCK` (`/tmp/proof-XXXXXX` from `LIVE new`, checked to fit the 103-byte macOS socket-path limit, removed at teardown), never under `<P>` or `<L>`, whose paths are too long. Or turn the socket off and use TCP only.
+5. **Record first, then start, in its own process group.** Start every process with `LIVE start <L> <name> [--port <port>] --cwd <dir> -- <command>`: it records the command, starts it in a new process group with `PROOF_LIVE_RUN=<L>` and `PROOF_RUN_ID=<run id>` set, logs to `<L>/<name>.log`, and records its pid, process group, start time and command line. Never `&`, `nohup` or a daemon flag outside it: a process that leaves its group can't be identified at teardown. A container runs in the foreground under `LIVE start` (no `-d`), with `--rm` so its anonymous volumes go with it; a named volume carries the run id and is removed at teardown.
+6. **The effective target before any write.** Before migrate, seed or start, work out where the app will really write: its env vars, every `.env*` file its loader reads and whether those override the environment, per-environment config files, defaults, anything that migrates or seeds on boot, and workers. Set the run's target in the way that wins (often the env var; else a config file under `<L>` the app is pointed at); never edit the user's `.env` or config. If the run's target can't be made to win, don't start: the steps that needed it go to Not yet shown with why. Migrate and seed write to the explicit path or URL under `<L>`, `$SOCK` or a run port, and `up.sh` checks it is one before writing.
+7. **Ready means trusted.** `LIVE ready <L> app --path <page> --marker "$RUN_ID"` waits until the listener on the run's port is the recorded process or its group while the recorded leader still runs, the group listens only on loopback run ports, and the page shows the seeded record that carries the run id. The marker is the proof that the app reads this run's data. Run `LIVE check <P>` before each step and before every replay; when it fails, stop using the run, never point a step anywhere else, and start a fresh one with `up.sh`.
+8. **Synthetic seed only.** Made-up names, test accounts, no real personal data. The seed holds one record carrying `@RUN_ID@` in a field the marker page shows (it shows in screens too, and tells the reader which run they see). Make the seed a reset: it empties the tables it fills, then inserts, in one transaction.
+9. **Mutating requests only against it.** The run is disposable: steps may create, edit and delete freely there, and nowhere else.
+10. **Teardown always runs.** Four layers, so no exit path leaves the run up:
+    - `up.sh` traps `EXIT INT TERM HUP` until the app is ready: a failing step or Ctrl-C while starting tears the run down.
+    - The guard (started by `LIVE new`, recorded in `live.md`) tears the run down on `SIGINT`, `SIGTERM`, `SIGHUP`, or when the run expires (`LIVE new <P> --ttl <minutes>`, default 120).
+    - Every exit after the run started (the proof is checked, a step or the checker failed, you report BLOCKED, the user stops) runs `LIVE down <P>`.
+    - A crash or a compaction that skipped all of these is caught by the next `LIVE new <P>`, which first tears down every run of this proof not marked stopped.
+11. **Stop only what you can identify.** Teardown signals a process only when it still has its recorded pid, start time and command line, and then its whole process group (a group's id is not reused while any member lives). A pid that now belongs to another process is noted and left alone, and so is a listener on a run port that isn't the run's. Nothing is killed by name or port.
+
+## Start (SQLite, tested)
+
+The recipe the contract was proven with: Node, `node:sqlite`, a migrate script and `npm start`. Write it as `<P>/live/up.sh` with every `<…>` filled; for another engine, keep its shape and replace the database lines with the project's own, under rules 3–6.
+
+```sh
+#!/bin/sh
+# Fresh live run of <slug> at <rev>. Prints the app URL. Stop: node <skill dir>/scripts/live.mjs down <P>
+set -eu
+LIVE="node <skill dir>/scripts/live.mjs"; P=<P>; REPO=<repo path>
+[ "$(cd "$REPO" && sh <skill dir>/scripts/rev.sh)" = "<rev>" ] || { echo "the repo is not at <rev>" >&2; exit 1; }
+out=$($LIVE new "$P"); eval "$out"                     # L, RUN_ID, SOCK; earlier runs of this proof torn down
+ok=0; trap '[ $ok = 1 ] || $LIVE down "$L"' EXIT; trap 'exit 130' INT TERM HUP
+mkdir "$L/data"; DB="$L/data/app.db"
+case "$DB" in "$L"/*) ;; *) exit 1 ;; esac             # rule 6: write only under this run
+(cd "$REPO" && DB_PATH="$DB" npm run migrate)
+sed "s/@RUN_ID@/$RUN_ID/g" "$P/live/seed.sql" > "$L/seed.sql"
+sqlite3 "$DB" < "$L/seed.sql"
+PORT=$($LIVE port "$L")
+$LIVE start "$L" app --port "$PORT" --cwd "$REPO" -- env DB_PATH="$DB" PORT="$PORT" npm start
+$LIVE ready "$L" app --path / --marker "$RUN_ID"
+ok=1; cat "$L/url"
 ```
 
-## Start
-
-1. **Find what the app needs.** Read, don't run: env templates, config loaders, compose files, the repo's test setup. List the database and each outside service; an outside API with no local double → a stub that answers on loopback, or leave it unset and say which steps that blocks.
-2. **Ports.** For each server, a free port on `127.0.0.1` from 55600 up, checked with a bind test (`node -e "require('net').createServer().listen(<port>,'127.0.0.1',function(){this.close()})"` exits 0). Never a port the app's own config or the user's dev setup names.
-3. **Database**, a new one under `<L>/data/`:
-
-   | Kind | Start | Stop |
-   |---|---|---|
-   | SQLite | a new file `<L>/data/app.db`; point the app's path variable at it | (nothing runs) delete the file |
-   | Postgres | `initdb -D <L>/data/pg -U postgres --auth=trust`, then `pg_ctl -D <L>/data/pg -l <L>/pg.log -o "-p <port> -h 127.0.0.1 -k <L>" start` | `pg_ctl -D <L>/data/pg stop -m fast` |
-   | MySQL / MariaDB | `mysqld --initialize-insecure --datadir=<L>/data/mysql`, then `mysqld --datadir=<L>/data/mysql --port=<port> --bind-address=127.0.0.1 --socket=<L>/mysql.sock &` | `mysqladmin -S <L>/mysql.sock -u root shutdown` |
-   | Anything else, or no local binary | Docker when its daemon answers: `docker run -d --name proof-<run id>-<name> -p 127.0.0.1:<port>:<container port> <image>:<repo's version>` | `docker rm -f proof-<run id>-<name>` |
-
-   Use the major version the repo expects (CI config, compose file, `.tool-versions`). Wait until it accepts connections (≤ 30 s), else read its log, stop it and say so.
-4. **Migrate and seed.** The repo's migrate command against this database only (check the URL before every write), then the seed for the record the walkthrough follows, saved as `<L>/seed.<ext>` with the case in a header comment. Make the seed a reset too: it empties the tables it fills, then inserts, in one transaction, so running it again returns the data to the start without restarting the app. Read back that the record is there.
-5. **App.** The repo's run command (scripts `dev`/`start`/`serve`, Makefile, README), started from the repo with this run's database URL and port exported, detached and logging to `<L>/app.log`: `nohup env PROOF_LIVE_RUN=<L> <command> > <L>/app.log 2>&1 &`. The `PROOF_LIVE_RUN` label lets teardown find its children. Wait until it answers HTTP (≤ 120 s); it doesn't → read the log, tear down, and write the steps that needed it as Not yet shown with why.
+`use.md` for it: `read: sqlite3 -header -markdown <P>/live/current/data/app.db "<query>"`, `reset: sqlite3 <P>/live/current/data/app.db < <P>/live/current/seed.sql`. The app doesn't answer → `LIVE ready` prints the log tail and the trap tears down; write the steps that needed it as Not yet shown with why.
 
 ## Walk the record
 
-For each step: do it (with **browser** for a screen, `curl` for an API), then read the state with the `read:` command and paste only the columns that matter into the step's `state` cell, the changed cells marked, the query under it as its replay. Take the screen after it settles. A step you can't do live (needs a real bank, a third party, a state the seed can't reach) gets `##### Not yet shown`: why, and the tests that cover it.
+Run `LIVE check <P>` first. For each step: do it (with **browser** for a screen, `curl "$(cat <P>/live/current/url)/…"` for an API), then read the state with `use.md`'s read command and paste only the columns that matter into the step's `state` cell, the changed cells marked, the query under it as its replay. Take the screen after it settles. A step you can't do live (needs a real bank, a third party, a state the seed can't reach) gets `##### Not yet shown`: why, and the tests that cover it.
+
+Replays name no port and no run id: they reach the run through `<P>/live/current`, so they run as written on any fresh run. A screen's replay starts with `sh <P>/live/up.sh` (it prints the URL to open), then the numbered steps.
+
+## Re-check and replay
+
+The run is torn down after the check, so a re-check of the same revision, a replay the user asks for and a redone step on Update each start a fresh run: `sh <P>/live/up.sh` (on Update, write it for the new revision first). The fresh run starts from the seed, so steps replay from the first one. The checker gets the same `use.md` and runs `LIVE check <P>` before replaying. After the merge, `LIVE down <P>`. A walkthrough with no live run (no UI or data) reruns its calls as written, with nothing to reset.
 
 ## Teardown
 
-After the checker has replayed the steps and its pass is merged (and the video, at `full`, is recorded):
-
-1. Stop the app, then each server, with the stop commands in `live.md`, in reverse order of start.
-2. Check: no process carries the label (`ps eww -A | grep PROOF_LIVE_RUN=<L>` finds only the grep), each recorded PID is gone, each port is free (`lsof -nP -iTCP:<port> -sTCP:LISTEN` prints nothing), no container named `proof-<run id>-*` is left (`docker ps -a`, when Docker was used).
-3. Delete `<L>/data/`, the logs and any socket under `<L>`; keep `live.md` and the seed, set `status: stopped`.
-4. Something would not stop → leave its block, say what is left and the command to retry in the reply. Never kill a process that isn't recorded in `live.md`.
+`LIVE down <P>` stops every run of this proof not marked stopped: in reverse order of start, each process that still has its recorded identity and its process group (rule 11), then the guard. It then checks that no recorded process, group member or run-port listener of the run is left, deletes `data/`, the logs, `url` and `$SOCK`, removes `current`, and sets `status: stopped`. For a container or named volume, also remove them by the run-id name and check `docker ps -a` and `docker volume ls` list none with it. Something left → `status: partial` with what is left and the retry command, which it prints: say both in the reply. A `--from` record is never touched.
