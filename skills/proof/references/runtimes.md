@@ -36,7 +36,7 @@ mkdir -p ~/.agents/proof/tools && cd ~/.agents/proof/tools && npm init -y >/dev/
 
 ## Setup
 
-The skill loads on its own when the user asks for proof or a walkthrough, and can still be called by name:
+The skill loads on its own when the user asks for proof or to walk them through a change, and can still be called by name:
 
 | Runtime | Setting |
 |---|---|

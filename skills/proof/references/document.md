@@ -1,80 +1,88 @@
 # proof.md — the document
 
-Plain Markdown, read beside the chat. Every proof has the same structure, so the user always knows where to look. Images and video are paths relative to `proof.md`, under `assets/`.
+Plain Markdown, read beside the chat. Every proof has the same shape: **Problem → Context → Solution** on top, the premise the user reads first; then **Evidence**, the chapters that back up that it's solved. If the top is confusing, the rest is unpleasant to read, so the top gets the most care. Images and video are paths relative to `proof.md`, under `assets/`.
 
-## Structure
+## Shape
 
 ````markdown
-# Reparse fixes wrong invoice totals
+# The amber "Corporate no. unknown" no longer comes back after an edit
 
-`a1b2c3d` on `fix/invoice-reparse-totals` · base `main @ 9f8e7d6` · local, seeded throwaway run · checked by: <checker> · level: medium
+`a07764e0` on `fix/verified-vendor-number` · base `main @ e3ed7834` · local, seeded throwaway run · checked by: <checker> · level: medium
 
-## Index
-- [Abstract](#abstract)
-- [Walkthrough](#walkthrough)
-- [1. Invoice page](#1-invoice-page) — the detail and list screens after a reparse · 12 min
-- [2. Reparse API](#2-reparse-api) — … · 8 min
+## Problem
+After entering the tax rate on a contract whose vendor is already verified, the amber
+"Corporate no. unknown" card came back.
 
-## Abstract
-2–4 sentences: where the work ended up, and what is still open.
+![Before: the amber card above the verified vendor](assets/before-tax-rate.jpg)
+
+## Context
+**You asked:**
+- **A1** "the alert no longer shows once the vendor is verified" (your brief, 11 Dec)
+- **A2** "same behaviour for contracts and invoices"
+**Decided along the way:** D2, the grey "Matched by name" note stays on a name match (spec D2).
+**Not in this change:** the "Choose the original" issue, its own PR.
+
+## Solution
+An edit now keeps the judgement the record was filed with, as long as the vendor is verified.
+
+| Before `e3ed7834` | After `a07764e0` |
+|---|---|
+| ![](assets/before-tax-rate.jpg) | ![](assets/after-tax-rate.jpg) |
+
+**1** vendor row, verified on both. **2** amber card before, grey note after.
+
+| You asked | What happens now | Evidence |
+|---|---|---|
+| A1 alert gone for a verified vendor | the grey note shows instead of the amber card | [1.1](#11-…) · screen 2 |
+| A2 same on invoices | the same rule on both | [2.1](#21-…) · not yet shown on screen |
+
+**Not shown:** the invoice screen, tests only ([2.1](#21-…)).
+**Decision for you:** keep the grey note or hide it. My pick: keep, because D2 asks for it.
 
 ## Since your feedback
 Only on an update: "<the user's point>" → what changed → [1.2](#12-…)
 
-## Walkthrough
-### The idea
-### One record, step by step
+## Evidence
+- [1. One record, step by step](#1-one-record-step-by-step) · 5 min
+- [2. Contract page](#2-contract-page): the alert cards after an edit · 8 min
+- [3. Tests](#3-tests) · 3 min
+
+## 1. One record, step by step
+[↑ Evidence](#evidence)
 #### Step 1. <what was done>
-### Where it shows
-### The rules
-### Not in this change
-### Proof it runs
-
-## 1. Invoice page
-[↑ Index](#index)
-
-### Screens
-### 1.1 Reparse fixes a wrong total
-**Plan** · **Claim** · **Evidence** · **Not yet shown** · **Changed**
-### Limits & gaps
-
-[↑ Index](#index) · [Next: 2. Reparse API →](#2-reparse-api)
+…
+[↑ Evidence](#evidence) · [Next: 2. Contract page →](#2-contract-page)
 ````
 
-- **Header line**: commit (with `+dirty`), branch, base, where the evidence ran, who checked, level. At `full`, the video goes right under it.
-- **Index** links every chapter with one line on what it covers and the reading time. Every chapter starts with `[↑ Index](#index)` and ends with a link back and a link to the next chapter. Links use the heading's GitHub-style anchor: lowercase, punctuation dropped, spaces → `-`.
-- **Ids.** Items are `<chapter>.<k>`, steps `Step <n>`. Feedback and `analysis.md` use these ids, so never renumber between a round of feedback and its update.
+## The top: Problem → Context → Solution
 
-## Walkthrough
-
-At `medium` and `full`: the change in one sitting, before the chapters. It links into them; it never replaces them.
+Write it **last**, once the evidence exists, so it states what was shown, not what was planned. Use the user's words only: what they saw, clicked and asked for. No code terms (function names, columns, flags); they belong in the evidence.
 
 | Section | Holds |
 |---|---|
-| The idea | The core change on a tiny example: **Before** and **After**, each a small table (2–5 rows) with one line under it. Bold what differs in After. When the change is in logic (a rule, a path, a state) and a picture makes the difference clearer than the tables, add the illustration under them: a before/after diagram of the path the record takes, the changed step marked. |
-| One record, step by step | One line on which record and why (the one that passes through the most rules), then 3–7 steps of the main flow. No UI or data → follow one input through the code instead, each step a call and its output. |
-| Where it shows | A comparison per screen the change touches: before and after side by side, annotated with the same numbers, and the key under it. A new screen with no before gets one annotated shot. |
-| The rules | One short paragraph per rule the change makes, each linked to the item that proves it. |
-| Not in this change | What was left out, plainly, each linked to its item or gap. |
-| Proof it runs | The test command on the stamped tree with its counts, the new tests by name. Counts and names, no verdicts. |
+| Title | The problem solved, in the user's words, not the function you wrote. |
+| Header line | Commit (with `+dirty`), branch, base, where the evidence ran, who checked, level. |
+| Problem | What was wrong, as the user met it: 1–3 sentences and the before screen (the user's own screenshot when they gave one). |
+| Context | What the user asked, each ask quoted and numbered `A1`, `A2`…, with where it was said; an ask you added yourself says "Added by me" and why. Then the decisions made along the way that shape the solution, and what is not in this change. |
+| Solution | What changed, in 1–3 plain sentences. Then the before/after comparison of every changed screen, annotated with the same numbers, and the key. A diagram only when it makes the difference clearer than the screens (see Illustration). Then the asks table: one row per ask, what happens now, links to the evidence, or "not yet shown" and why; never ✅ or a verdict. Then **Not shown** (what couldn't be confirmed) and **Decision for you** (each with your recommended pick), when there are any. At `full`, the video goes under the comparison. |
 
-Each step has: **Did** (what was done, in the user's terms), **State** (the rows or output after it, a small table, changed cells bold), **Rule** (the rule that fired, linked to its item), **Screen** (a screenshot, or one line saying why there is none). A step that couldn't be done live stays in its place with **Not yet shown**, so the walk is never silently shorter.
+## Evidence
 
-## Chapters
+The chapters that back up the Solution. The **Evidence** index links each one with its reading time; every chapter starts with `[↑ Evidence](#evidence)` and ends with that link and the next chapter. Links use the heading's GitHub-style anchor: lowercase, punctuation dropped, spaces → `-`.
 
-Cut by screen or area the user knows (a page, a flow, an endpoint), not by commit or file. About 5 items each, a 10–15 minute read, so the user can read one per sitting. Each chapter stands alone. Never summarise items away to shorten a chapter; split it.
+- **One record, step by step** (`medium` and `full`; the first chapter): one line on which record and why (the one that passes through the most of the change), then 3–7 steps of the main flow. Each step: **Did** (what was done, in the user's terms), **State** (the rows or output after it, a small table, changed cells bold), **Screen** (an annotated screenshot, or one line saying why there is none). A step that couldn't be done live stays in its place with **Not yet shown**. No UI or data → follow one input through the code instead, each step a call and its output.
+- **Chapters by area**, cut by screen or area the user knows (a page, a flow, an endpoint), not by commit or file. About 5 items each, a 10–15 minute read. Each stands alone. Never summarise items away to shorten a chapter; split it.
+- **Tests**, the last chapter: the test command on the stamped tree with its counts, the new tests by name, and Fails without the change. Counts and names, no verdicts.
 
-**Screens** opens the chapter: every changed screen in each state that matters (empty, filled, error, narrow width), each with one caption line. Screens carry most of the review.
+Each item `<chapter>.<k>` is named in the user's words, opens with one plain sentence before any code term, and has:
 
-## Items
-
-Name each item in the user's words: the thing they asked for, not the function you wrote.
-
-- **Plan**: the agreement, quoted, with where it was decided (message, date, spec rule). "Added by me:" with why for your own additions.
+- **Ask**: the `A<n>` it backs up, or "Added by me" and why.
 - **Claim**: what you built and why, proud and specific. Facts, not quality: "Approve waits until both vendors are chosen", never "the flow is clean".
 - **Evidence**: what was seen, in the formats below, each with how the user can repeat it.
 - **Not yet shown**: only when something couldn't be confirmed: what, and why. Plain information, not an apology.
-- **Changed**: only when the work deviates from the plan: the difference and why.
+- **Changed**: only when the work deviates from what was asked: the difference and why.
+
+Feedback and `analysis.md` use the ids (`A1`, `2.3`, `Step 2`), so never renumber between a round of feedback and its update.
 
 ## Evidence formats
 
@@ -98,7 +106,7 @@ Name each item in the user's words: the thing they asked for, not the function y
 **Video**: for behaviour a still can't show (a transition, a sequence). Link it with its length and the scene list with timestamps.
 
 ```markdown
-[▶ Walkthrough video, 1:42](assets/tour.mp4) — 0:00 the idea · 0:12 Step 1 · 0:31 Step 2
+[▶ Video, 1:42](assets/tour.mp4) — 0:00 the problem · 0:12 Step 1 · 0:31 Step 2
 ```
 
 **Code snippet**: a link to `path:start-end` in the stamped tree, then only the lines that matter (≤ ~30) in a fenced block with its language, a comment on the line that matters, and the test that pins it. Show a change as a `diff` block.
