@@ -48,7 +48,7 @@ const page = await ctx.newPage();
 const t0 = Date.now();
 if (spec.url) await page.goto(spec.url);
 for (const s of scenes) {
-  s.start = (Date.now() - t0) / 1000;
+  // Actions first, then the scene (narration, caption, frame) starts on the settled screen.
   for (const a of s.do || []) {
     if (a.goto) await page.goto(a.goto);
     if (a.click) await page.click(a.click);
@@ -57,6 +57,7 @@ for (const s of scenes) {
     if (a.scroll) await page.locator(a.scroll).scrollIntoViewIfNeeded();
     if (a.wait) await page.waitForTimeout(a.wait);
   }
+  s.start = (Date.now() - t0) / 1000;
   const left = s.start + s.dur + 0.4 - (Date.now() - t0) / 1000;
   if (left > 0) await page.waitForTimeout(left * 1000);
 }
