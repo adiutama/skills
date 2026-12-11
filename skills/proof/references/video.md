@@ -7,7 +7,7 @@ At `full` the Solution holds a narrated video, right under its comparison. It fo
 3. **Record** with **record**: run each scene's actions first; the narration starts once they finish and the screen holds until it ends, so picture and words stay in step.
 4. **Mux** with ffmpeg: H.264 + AAC mp4, the narration placed at each scene's measured start, captions burned in when ffmpeg has the `subtitles` filter, else a soft caption track.
 5. **Look.** The script extracts one frame per scene, mid-scene. Open each (≤ ~10 per video) and check that it shows what its narration says. A frame that doesn't (wrong page, spinner, nothing changed yet) → fix the actions or add a wait, then re-record.
-6. **Link.** The script prints each scene's start. Put the video link under the proof's header line with the scene list (`0:12 Step 1 · 0:31 Step 2`), as in [document.md § Evidence formats](document.md#evidence-formats). Keep the scenes file; delete the frames once checked.
+6. **Link.** The script prints each scene's start. Put the video link in the Solution, right under its comparison, with the scene list (`0:12 Step 1 · 0:31 Step 2`), as in [document.md § Evidence formats](document.md#evidence-formats). Keep the scenes file; delete the frames once checked.
 
 ## Update
 
