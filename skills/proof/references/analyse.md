@@ -1,6 +1,6 @@
 # Analyse
 
-Input: every point in `<P>/feedback.md`, plus each Not yet shown and Changed in the proof. Output: `<P>/analysis.md`, using the proof's ask, chapter and item ids.
+Input: every point in `<P>/feedback.md`, plus each Not yet shown and Changed in the proof, including the Solution's Not yet shown block. Output: `<P>/analysis.md`, using the proof's ask, chapter and item ids.
 
 ## 1. Class each point
 

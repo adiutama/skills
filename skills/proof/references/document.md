@@ -33,10 +33,10 @@ An edit now keeps the judgement the record was filed with, as long as the vendor
 
 | You asked | What happens now | Evidence |
 |---|---|---|
-| A1 alert gone for a verified vendor | the grey note shows instead of the amber card | [1.1](#11-…) · screen 2 |
+| A1 alert gone for a verified vendor | the grey note shows instead of the amber card | [1.1](#11-…) · mark 2 |
 | A2 same on invoices | the same rule on both | [2.1](#21-…) · not yet shown on screen |
 
-**Not shown:** the invoice screen, tests only ([2.1](#21-…)).
+**Not yet shown:** the invoice screen, tests only ([2.1](#21-…)).
 **Decision for you:** keep the grey note or hide it. My pick: keep, because D2 asks for it.
 
 ## Since your feedback
@@ -62,9 +62,9 @@ Write it **last**, once the evidence exists, so it states what was shown, not wh
 |---|---|
 | Title | The problem solved, in the user's words, not the function you wrote. |
 | Header line | Commit (with `+dirty`), branch, base, where the evidence ran, who checked, level. |
-| Problem | What was wrong, as the user met it: 1–3 sentences and the before screen (the user's own screenshot when they gave one). |
+| Problem | What was wrong, as the user met it: 1–3 sentences and the before screen. A screenshot the user attached may be used only after the same redaction as your own captures (crop or blur secrets and real personal data); when it can't be, recreate the screen on the throwaway run or describe it in words. |
 | Context | What the user asked, each ask quoted and numbered `A1`, `A2`…, with where it was said; an ask you added yourself says "Added by me" and why. Then the decisions made along the way that shape the solution, and what is not in this change. |
-| Solution | What changed, in 1–3 plain sentences. Then the before/after comparison of every changed screen, annotated with the same numbers, and the key. A diagram only when it makes the difference clearer than the screens (see Illustration). Then the asks table: one row per ask, what happens now, links to the evidence, or "not yet shown" and why; never ✅ or a verdict. Then **Not shown** (what couldn't be confirmed) and **Decision for you** (each with your recommended pick), when there are any. At `full`, the video goes under the comparison. |
+| Solution | What changed, in 1–3 plain sentences. Then **one** before/after comparison, the one that shows the problem solved, annotated, with its key; every other changed screen gets its comparison in the Evidence chapters, linked from the asks table. At `full`, the video goes right under this comparison. A diagram only when it makes the difference clearer than the screens (see Illustration). Then the asks table: one row per ask, what happens now, links to the evidence, or "not yet shown" and why; never ✅ or a verdict. Then **Not yet shown** (what couldn't be confirmed, a skipped live run first) and **Decision for you** (each with your recommended pick), when there are any. |
 
 ## Evidence
 
