@@ -5,7 +5,7 @@ Send this brief to the **checker** with every author placeholder filled. The che
 - `<C>`: the **checker storage**.
 - `<apps>`: the URLs and how to reach them, test accounts; "disposable" when mutating requests are allowed.
 - `<live>`: one of three, starting with its kind:
-  - `this proof's run:` the commands from [live-run.md § Use it](live-run.md#use-it) written out for this proof: the app as `$URL` after `. '<P>/live/run.md'`, the `read:`, `reset:` and `check:` commands, the test accounts, and "disposable". Start a fresh run with `sh '<P>/live/up.sh'` before sending the brief or a re-check. When a disposable-environment skill made the run, its record and its commands instead.
+  - `this proof's run:` the commands from [live-run.md § Use it](live-run.md#use-it) written out for this proof: the app as `$URL` after `. '<P>/live/run.md'`, the `read:`, `reset:` and `check:` commands, the test accounts, and "disposable". Start a fresh run with `bash '<P>/live/up.sh'` before sending the brief or a re-check. When a disposable-environment skill made the run, its record and its commands instead.
   - `a --from record:` the throwaway-services record's path; its apps are on the Apps line. It is not this proof's: no check or reset command.
   - `none: <why>` when there is no live run (the work has no UI or data; the walkthrough then follows one input through the code and the checker reruns it).
 - `<browser>`: your **browser** term written out: the tool, the exact commands to open a page, set the viewport, act and take a JPEG screenshot, and to close it, and the skill to load if it needs one.
@@ -66,4 +66,4 @@ The checker never writes in `<P>`; the author merges its work from the pass fold
 
 ## Re-check
 
-A re-check of the same revision (you replaced a screenshot, fixed a Claim, the user asked about an item) goes to the same checker, never a new one: tell it what you changed and which items to look at again, and that it starts a new pass as its brief says. The live run of the first check is gone: start a fresh one first (`sh <P>/live/up.sh`). Its brief's Live run line still holds, since every command reads `<P>/live/run.md` first. It replies with the new pass's check.md; merge as above, from that pass only, then stop the run with `sh <P>/live/down.sh`.
+A re-check of the same revision (you replaced a screenshot, fixed a Claim, the user asked about an item) goes to the same checker, never a new one: tell it what you changed and which items to look at again, and that it starts a new pass as its brief says. The live run of the first check is gone: start a fresh one first (`bash <P>/live/up.sh`). Its brief's Live run line still holds, since every command reads `<P>/live/run.md` first. It replies with the new pass's check.md; merge as above, from that pass only, then stop the run with `bash <P>/live/down.sh`.

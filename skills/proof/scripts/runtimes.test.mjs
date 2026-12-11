@@ -98,13 +98,21 @@ test('rev.sh: the short sha when clean; when dirty, a hash of the change that mo
 
 test('live-run.md: a disposable-environment skill first, else a short recipe that stops only the recorded pid; limits written down', () => {
   const md = fs.readFileSync(path.join(SKILL, 'references/live-run.md'), 'utf8');
-  assert.ok(md.split('\n').length <= 70, 'the recipe stays short');
+  assert.ok(md.trimEnd().split('\n').length <= 70, 'the recipe stays short');
   assert.match(md, /installed skill that sets up disposable local environments .* that you may run yourself, not only the user/);
   assert.match(md, /mktemp -d \/tmp\/proof-XXXXXX/, 'fresh data under /tmp');
   assert.match(md, /trap .* EXIT; trap 'exit 130' INT TERM HUP/, 'up.sh stops the run on every exit until ready');
   assert.match(md, /same\(\) \{ .*ps -o lstart=,command= -p "\$PID".* = "\$CMD" \]; \}/, 'down.sh signals only while the recorded identity matches');
   assert.match(md, /\[ -z "\$left" \] \|\| \{ .*nothing removed/, 'anything left → data kept');
   assert.match(md, /## Known limits/);
+  const blocks = [...md.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]);
+  assert.equal(blocks.length, 2, 'up.sh and down.sh');
+  for (const b of blocks) assert.match(b, /^#!\/bin\/bash\n[\s\S]*\[ -n "\$\{BASH_VERSION:-\}" \] \|\| \{ echo 'run with bash'/, 'bash only: dash ignores set -m, so the app would share up.sh\'s group');
+  assert.match(blocks[0], /trap 'set \+e; /, 'the trap always reaches down.sh, even when the app already exited');
+  assert.match(blocks[0], /HOST=127\.0\.0\.1 npm start/, 'the start line binds loopback');
+  assert.match(blocks[0], /ours\(\) \{[\s\S]*pgrep -g "\$PID"[\s\S]*grep -qvE '\^n\(127/, 'probe only a port served by the app\'s group, on loopback only');
+  assert.match(blocks[0], /\[ \$s = 0 \] && curl/, 'curl only after ours() says so');
+  assert.match(blocks[1], /may not be the run's; check it with ps -p/, 'a reused pid is not handed to the user as the run\'s');
   assert.ok(!/live\.mjs|docker (run|rm|ps|volume)/.test(md), 'no live.mjs, no container recipe');
   assert.match(md, /marker record carrying `@RUN@`.*the walk never touches it/);
 });
