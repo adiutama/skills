@@ -96,6 +96,14 @@ test('rev.sh: the short sha when clean; when dirty, a hash of the change that mo
   assert.notEqual(r.stdout.trim(), d4);
 });
 
+test('live-run.md: every command it hands out runs the scripts with bash, and readiness starts from ok=0', () => {
+  const md = fs.readFileSync(path.join(SKILL, 'references/live-run.md'), 'utf8');
+  const calls = md.match(/\S*\s*'<P>\/live\/(?:up|down)\.sh'/g) || [];
+  assert.ok(calls.length >= 3, 'prose names the scripts');
+  for (const c of calls) assert.match(c, /^`?bash '<P>\/live\/(?:up|down)\.sh'$/, c);
+  assert.match(md, /^ok=0; for i in/m, 'an inherited ok=1 must not count as ready');
+});
+
 test('live-run.md: a disposable-environment skill first, else a short recipe that stops only the recorded pid; limits written down', () => {
   const md = fs.readFileSync(path.join(SKILL, 'references/live-run.md'), 'utf8');
   assert.ok(md.trimEnd().split('\n').length <= 70, 'the recipe stays short');

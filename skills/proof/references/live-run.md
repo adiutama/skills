@@ -35,7 +35,7 @@ PID=$!; set +m; echo "PID='$PID'" >> "$R"
 ours() { local on g; on=$(lsof -nP -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null) || return 1; g=" $(pgrep -g "$PID" | tr '\n' ' ')"
   for q in $on; do [[ $g == *" $q "* ]] || return 2; done
   ! lsof -nP -a -g "$PID" -iTCP -sTCP:LISTEN -Fn 2>/dev/null | grep '^n' | grep -qvE '^n(127\.0\.0\.1|\[::1\]):' || return 2; }
-for i in $(seq 60); do
+ok=0; for i in $(seq 60); do
   kill -0 "$PID" 2>/dev/null || break; s=0; ours || s=$?
   [ $s = 2 ] && { echo "port $PORT has a listener outside the run, or the app listens beyond 127.0.0.1: not probed" >&2; exit 1; }
   [ $s = 0 ] && curl -fsS "http://127.0.0.1:$PORT/<page with the marker>" 2>/dev/null | grep -q "$RUN" && { ok=1; break; }; sleep 0.5
@@ -59,12 +59,12 @@ left=$( { [ -n "$PID" ] && { kill -0 "$PID" 2>/dev/null && echo "$PID"; pgrep -g
 rm -rf "$D"; echo "STOPPED='$(date '+%F %T')'" >> "$R"; echo stopped
 ```
 
-`up.sh` traps every exit until the app shows the marker, so a crash, a failed step or Ctrl-C while starting stops it. It probes the port only while every listener on it is the app's own process group, and stops when the app listens beyond 127.0.0.1. From then on, every exit runs `babash '<P>/live/down.sh'`: the proof is checked, a step or the checker failed, you report BLOCKED, or the user stops. `<P>/live/run.md` is the record: what was started (pid, start time and command), the port, the data path, and `STOPPED=` once it's gone.
+`up.sh` traps every exit until the app shows the marker, so a crash, a failed step or Ctrl-C while starting stops it. It probes the port only while every listener on it is the app's own process group, and stops when the app listens beyond 127.0.0.1. From then on, every exit runs `bash '<P>/live/down.sh'`: the proof is checked, a step or the checker failed, you report BLOCKED, or the user stops. `<P>/live/run.md` is the record: what was started (pid, start time and command), the port, the data path, and `STOPPED=` once it's gone.
 
 ## Use it
 
-Every replay reads the record first, so it works on any fresh run: `. '<P>/live/run.md'; curl "$URL/…"`. To read the state, use `. '<P>/live/run.md'; sqlite3 -header -markdown "$DB" "<query>"` and paste only the columns that matter into the step's `state` cell, with the changed cells marked and the query under it. To reset, use `. '<P>/live/run.md'; sqlite3 "$DB" < "$D/seed.sql"`. To check before a step, use `. '<P>/live/run.md'; curl -fsS "$URL/<page>" | grep -q "$RUN"`; when it fails, stop using the run and start a fresh one. Say once above the first step that replays need `babash '<P>/live/up.sh'` first. A step you can't do live (a real bank, a third party, a state the seed can't reach) gets `##### Not yet shown`, with why and the tests that cover it.
+Every replay reads the record first, so it works on any fresh run: `. '<P>/live/run.md'; curl "$URL/…"`. To read the state, use `. '<P>/live/run.md'; sqlite3 -header -markdown "$DB" "<query>"` and paste only the columns that matter into the step's `state` cell, with the changed cells marked and the query under it. To reset, use `. '<P>/live/run.md'; sqlite3 "$DB" < "$D/seed.sql"`. To check before a step, use `. '<P>/live/run.md'; curl -fsS "$URL/<page>" | grep -q "$RUN"`; when it fails, stop using the run and start a fresh one. Say once above the first step that replays need `bash '<P>/live/up.sh'` first. A step you can't do live (a real bank, a third party, a state the seed can't reach) gets `##### Not yet shown`, with why and the tests that cover it.
 
 ## Known limits
 
-These are written down, not engineered away. A pid reused by a process with the same start second and command line would pass the check. A child that leaves the app's process group, or daemonises, isn't stopped. If `ps`, `pgrep` or `lsof` is broken or missing, the "is anything left" check can't see what is there. When anything at teardown is uncertain (`down.sh` exits 1, or you doubt its output), leave the data, write what is still running in the proof's Limits & gaps, and tell the user the pids (which may not be the run's, so to check them with `ps -p` before killing), the port and `babash '<P>/live/down.sh'` to retry.
+These are written down, not engineered away. A pid reused by a process with the same start second and command line would pass the check. A child that leaves the app's process group, or daemonises, isn't stopped. If `ps`, `pgrep` or `lsof` is broken or missing, the "is anything left" check can't see what is there. When anything at teardown is uncertain (`down.sh` exits 1, or you doubt its output), leave the data, write what is still running in the proof's Limits & gaps, and tell the user the pids (which may not be the run's, so to check them with `ps -p` before killing), the port and `bash '<P>/live/down.sh'` to retry.
