@@ -38,9 +38,9 @@ mkdir -p ~/.agents/proof/tools && cd ~/.agents/proof/tools && npm init -y >/dev/
 
 ## Setup
 
-Keep this skill explicit-only (it must not load on its own):
+The skill loads on its own when the user asks for proof or a walkthrough, and `invoke` still calls it by name:
 
 | Runtime | Setting |
 |---|---|
-| Claude Code | `disable-model-invocation: true` in the `SKILL.md` frontmatter |
-| Codex | `policy.allow_implicit_invocation: false` in `agents/openai.yaml` |
+| Claude Code | no `disable-model-invocation` in the `SKILL.md` frontmatter; the description carries the triggers |
+| Codex | `policy.allow_implicit_invocation: true` in `agents/openai.yaml` |

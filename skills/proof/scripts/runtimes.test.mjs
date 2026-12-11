@@ -96,12 +96,17 @@ test('rev.sh: the short sha when clean; when dirty, a hash of the change that mo
   assert.notEqual(r.stdout.trim(), d4);
 });
 
-test('live-run.md: containers are unsupported and their steps go to Not yet shown; the marker is a record the walk never touches', () => {
+test('live-run.md: a disposable-environment skill first, else a short recipe that stops only the recorded pid; limits written down', () => {
   const md = fs.readFileSync(path.join(SKILL, 'references/live-run.md'), 'utf8');
-  assert.match(md, /\*\*No containers\.\*\* A service that needs a container or a named volume .* is not supported/);
-  assert.match(md, /Start no container; the steps that need that service go to Not yet shown/);
-  assert.ok(!/docker (run|rm|ps|volume)/.test(md), 'no container recipe left');
-  assert.match(md, /marker record carrying `@RUN_ID@`, in a row or table of its own that the walkthrough never edits, hides or deletes/);
+  assert.ok(md.split('\n').length <= 70, 'the recipe stays short');
+  assert.match(md, /installed skill that sets up disposable local environments .* that you may run yourself, not only the user/);
+  assert.match(md, /mktemp -d \/tmp\/proof-XXXXXX/, 'fresh data under /tmp');
+  assert.match(md, /trap .* EXIT; trap 'exit 130' INT TERM HUP/, 'up.sh stops the run on every exit until ready');
+  assert.match(md, /same\(\) \{ .*ps -o lstart=,command= -p "\$PID".* = "\$CMD" \]; \}/, 'down.sh signals only while the recorded identity matches');
+  assert.match(md, /\[ -z "\$left" \] \|\| \{ .*nothing removed/, 'anything left → data kept');
+  assert.match(md, /## Known limits/);
+  assert.ok(!/live\.mjs|docker (run|rm|ps|volume)/.test(md), 'no live.mjs, no container recipe');
+  assert.match(md, /marker record carrying `@RUN@`.*the walk never touches it/);
 });
 
 test('the checker brief is an interface: every runtime term is filled by the author, each pass starts in a new folder', () => {
@@ -118,9 +123,8 @@ test('the checker brief is an interface: every runtime term is filled by the aut
   assert.match(brief, /replay every step in order/, 'the checker replays the walkthrough on the live run');
   assert.match(brief, /run its check command before anything that changes the run \(an item's request, the reset, each walkthrough step\)/, 'check before every change of the live run, items included');
   assert.match(brief, /When the check fails, change nothing on that run/);
-  assert.match(brief, /"a --from record": no check, reset or touch/, 'a --from record is not checked or reset');
+  assert.match(brief, /"a --from record": no check or reset/, 'a --from record is not checked or reset');
   assert.match(brief, /"none": nothing to check or reset/);
-  assert.match(brief, /its touch command when you work longer/, 'the checker renews the run');
   assert.match(brief, /Before must match the code at the base <base sha>.*After the stamped tree/, 'Before is checked against the base');
   assert.match(brief, /^Replay: /m);
   assert.ok(!/cp -R <P>\/assets <C>\/assets/.test(brief), 'never copies into an existing assets/');
@@ -128,3 +132,13 @@ test('the checker brief is an interface: every runtime term is filled by the aut
   assert.match(brief, /cp -R <P>\/assets <W>\/assets/);
 });
 
+
+test('model invocation is on: no disable flag, Codex implicit invocation allowed, the description names the natural-language triggers', () => {
+  const skill = fs.readFileSync(path.join(SKILL, 'SKILL.md'), 'utf8');
+  const front = skill.slice(0, skill.indexOf('\n---', 4));
+  assert.ok(!/disable-model-invocation/.test(front));
+  assert.match(fs.readFileSync(path.join(SKILL, 'agents/openai.yaml'), 'utf8'), /allow_implicit_invocation: true/);
+  const desc = front.match(/^description: (.*)$/m)[1];
+  for (const p of ['prove it', 'prove your work', 'show me proof', 'walk me through this change', 'record my feedback', 'analyse my feedback']) assert.ok(desc.includes(`"${p}"`), p);
+  assert.match(desc, /Not for proving a theorem/);
+});
