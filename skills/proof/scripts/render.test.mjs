@@ -136,6 +136,10 @@ test('the skill needs no install and stays small', () => {
   assert.ok(total < 1024 * 1024, `skill folder is ${total} bytes, over 1 MB`);
   const vendor = files.filter((f) => f.includes(`${path.sep}vendor${path.sep}`)).reduce((n, f) => n + fs.statSync(f).size, 0);
   assert.ok(vendor < 500 * 1024, `vendor/ is ${vendor} bytes, over 500 KB`);
+  for (const n of ['markdown-it', 'highlight.js', 'entities', 'linkify-it', 'mdurl', 'punycode.js', 'uc.micro']) {
+    const f = path.join(HERE, 'vendor', `LICENSE-${n}`);
+    assert.ok(fs.existsSync(f) && fs.statSync(f).size > 200, `license notice for ${n} ships in vendor/`);
+  }
 });
 
 test('code never gains or loses a line; long output collapses; huge lines render', () => {
