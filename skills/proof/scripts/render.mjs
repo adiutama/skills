@@ -1,37 +1,17 @@
 #!/usr/bin/env node
-// Render a proof source (proof.md) into one offline proof.html: markdown-it for prose, Shiki for code, at build time.
-// Setup once per machine: node render.mjs --setup (libraries go to ~/.agents/proof/deps, outside the skill). Usage: node render.mjs <dir>/proof.md [--out <file>] [--level min|medium|full]
+// Render a proof source (proof.md) into one offline proof.html: markdown-it for prose, highlight.js for code, at build time.
+// No install: both libraries are vendored in vendor/ (see vendor/README.md). Usage: node render.mjs <dir>/proof.md [--out <file>] [--level min|medium|full]
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// Libraries live outside the skill folder (a skill folder full of node_modules is not discovered):
-// <deps> = $PROOF_DEPS or ~/.agents/proof/deps, filled by `node render.mjs --setup`.
-const DEPS = process.env.PROOF_DEPS || path.join(os.homedir(), '.agents', 'proof', 'deps');
-function setup() {
-  fs.mkdirSync(DEPS, { recursive: true });
-  for (const f of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(HERE, f), path.join(DEPS, f));
-  fs.writeFileSync(path.join(DEPS, 'load.mjs'), "export { default as MarkdownIt } from 'markdown-it';\nexport { createHighlighter } from 'shiki';\n");
-  const r = spawnSync('npm', ['ci', '--silent', '--no-audit', '--no-fund'], { cwd: DEPS, stdio: 'inherit' });
-  if (r.status !== 0) { console.error(`render: npm ci failed in ${DEPS}`); process.exit(1); }
-  console.log(`render: libraries installed in ${DEPS}`);
-}
-if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes('--setup')) { setup(); process.exit(0); }
-let MarkdownIt, createHighlighter;
-try {
-  ({ MarkdownIt, createHighlighter } = await import(pathToFileURL(path.join(DEPS, 'load.mjs')).href));
-} catch {
-  try {
-    ({ default: MarkdownIt } = await import('markdown-it'));
-    ({ createHighlighter } = await import('shiki'));
-  } catch {
-    console.error(`render: libraries missing; run once: node ${path.join(HERE, 'render.mjs')} --setup`);
-    process.exit(1);
-  }
-}
+const vendor = createRequire(path.join(HERE, 'vendor', 'x.cjs'));
+const MarkdownIt = vendor('./markdown-it.min.cjs');
+const hljs = vendor('./highlight.cjs');
 
 export const CELL_TYPES = ['code', 'run', 'request', 'screenshot', 'video', 'diagram', 'state'];
 export const PARTS = { plan: 'Plan', claim: 'Claim', result: 'Result', 'not yet shown': 'Not yet shown', changed: 'Changed from the plan' };
@@ -49,10 +29,7 @@ export const STEP_PARTS = { did: 'Did', state: 'State after', rule: 'Rule', scre
 export const LEVELS = ['min', 'medium', 'full'];
 const COLLAPSE_AFTER = 30;
 const IMAGE_BUDGET = 5 * 1024 * 1024;
-const LANGS = ['typescript', 'tsx', 'javascript', 'jsx', 'python', 'go', 'rust', 'java', 'kotlin', 'ruby', 'php', 'shellscript', 'fish', 'sql', 'json', 'jsonc', 'yaml', 'toml', 'css', 'scss', 'html', 'xml', 'http', 'diff', 'docker', 'mermaid', 'markdown', 'graphql', 'swift', 'c', 'cpp', 'csharp', 'vue', 'svelte', 'ini'];
-const THEMES = { light: 'github-light', dark: 'github-dark' };
-const shiki = await createHighlighter({ themes: Object.values(THEMES), langs: LANGS });
-const KNOWN = new Set(shiki.getLoadedLanguages());
+const MAX_LINE = 4000; // a block with a longer line (a minified body) stays plain instead of stalling
 
 export class ProofError extends Error {}
 
@@ -62,10 +39,10 @@ export function esc(s) {
 
 // ---------- code ----------
 
-// The Shiki language for a fence tag, or null when it has none ('text' and unknown tags stay plain).
+// The highlight.js language (or alias) for a fence tag, or null when it has none (text, txt, plaintext and unknown tags stay plain).
 export function langOf(tag) {
   const t = String(tag || '').toLowerCase();
-  return t && t !== 'text' && KNOWN.has(t) ? t : null;
+  return t && hljs.getLanguage(t) && hljs.getLanguage(t) !== hljs.getLanguage('plaintext') ? t : null;
 }
 
 // A fence tag for a code cell without one, from its path (`src/a.ts:4-9` → ts); '' when unknown.
@@ -84,32 +61,32 @@ export function codeBlock(text, { lang = '', start = null, cls = '' } = {}) {
   const long = lines.length > COLLAPSE_AFTER;
   const l = langOf(lang);
   const diff = l === 'diff';
-  const html = shiki.codeToHtml(lines.join('\n'), {
-    lang: l || 'text',
-    themes: THEMES,
-    defaultColor: false,
-    tokenizeMaxLineLength: 4000, // a huge line (a minified body) stays plain instead of stalling
-    transformers: [{
-      pre(node) {
-        node.properties.class = ['shiki', 'code', cls, start != null && 'numbered', long && 'collapsed'].filter(Boolean).join(' ');
-        delete node.properties.style;
-        delete node.properties.tabindex;
-        if (lang) node.properties['data-lang'] = String(lang);
-      },
-      code(node) {
-        node.children = node.children.filter((c) => !(c.type === 'text' && c.value === '\n'));
-        if (start != null) node.properties.style = `counter-reset:ln ${start - 1}`;
-      },
-      line(node, n) {
-        const src = lines[n - 1] ?? '';
-        const add = [];
-        if (diff && !/^(\+\+\+|---)( |$)/.test(src)) add.push(src[0] === '+' ? 'add' : src[0] === '-' ? 'del' : '');
-        if (long && n > COLLAPSE_AFTER) add.push('more');
-        for (const c of add) if (c) this.addClassToHast(node, c);
-      },
-    }],
+  const hl = l && !lines.some((x) => x.length > MAX_LINE) ? splitLines(hljs.highlight(lines.join('\n'), { language: l, ignoreIllegals: true }).value) : lines.map(esc);
+  const rows = hl.map((h, i) => {
+    const src = lines[i];
+    const c = ['line'];
+    if (diff && !/^(\+\+\+|---)( |$)/.test(src) && (src[0] === '+' || src[0] === '-')) c.push(src[0] === '+' ? 'add' : 'del');
+    if (long && i >= COLLAPSE_AFTER) c.push('more');
+    return `<span class="${c.join(' ')}">${h}</span>`;
   });
+  const pc = ['hl', 'code', cls, start != null && 'numbered', long && 'collapsed'].filter(Boolean).join(' ');
+  const html = `<pre class="${pc}"${lang ? ` data-lang="${esc(lang)}"` : ''}><code${start != null ? ` style="counter-reset:ln ${Number(start) - 1}"` : ''}>${rows.join('')}</code></pre>`;
   return long ? `<div class="long">${html}<button type="button" class="showall" data-total="${lines.length}">Show all ${lines.length} lines</button></div>` : html;
+}
+
+// Highlighted HTML split into one string per source line: a span that crosses a line break is closed at the
+// end of the line and reopened on the next, so each line stands alone and the line count stays the same.
+function splitLines(html) {
+  const out = [];
+  let open = [], cur = '';
+  for (const part of html.split(/(<span class="[^"]*">|<\/span>|\n)/)) {
+    if (part === '\n') { out.push(cur + '</span>'.repeat(open.length)); cur = open.join(''); }
+    else if (part.startsWith('<span ')) { open.push(part); cur += part; }
+    else if (part === '</span>') { open.pop(); cur += part; }
+    else cur += part;
+  }
+  out.push(cur);
+  return out;
 }
 
 // ---------- assets ----------
@@ -902,8 +879,16 @@ pre.code.numbered .line{position:relative;padding-left:48px}
 pre.code.numbered .line::before{counter-increment:ln;content:counter(ln);position:absolute;left:0;width:38px;text-align:right;color:var(--muted);opacity:.7}
 pre.code.collapsed .line.more{display:none}
 pre.code .line.add{background:var(--add)}pre.code .line.del{background:var(--del)}
-.shiki span{color:var(--shiki-light)}
-@media (prefers-color-scheme:dark){.shiki span{color:var(--shiki-dark)}}
+:root{--hk:#cf222e;--hs:#0a3069;--hn:#0550ae;--hc:#6e7781;--ht:#8250df;--hb:#953800;--hg:#116329}
+@media (prefers-color-scheme:dark){:root{--hk:#ff7b72;--hs:#a5d6ff;--hn:#79c0ff;--hc:#8b949e;--ht:#d2a8ff;--hb:#ffa657;--hg:#7ee787}}
+.hljs-keyword,.hljs-doctag,.hljs-meta .hljs-keyword,.hljs-template-tag,.hljs-type,.hljs-variable.language_{color:var(--hk)}
+.hljs-string,.hljs-regexp,.hljs-meta .hljs-string{color:var(--hs)}
+.hljs-number,.hljs-literal,.hljs-attr,.hljs-attribute,.hljs-variable,.hljs-template-variable,.hljs-symbol,.hljs-meta,.hljs-operator,.hljs-selector-attr,.hljs-selector-class,.hljs-selector-id{color:var(--hn)}
+.hljs-comment,.hljs-code,.hljs-formula,.hljs-quote{color:var(--hc);font-style:italic}
+.hljs-title,.hljs-title.class_,.hljs-title.function_,.hljs-section{color:var(--ht)}
+.hljs-built_in,.hljs-property{color:var(--hb)}
+.hljs-name,.hljs-tag,.hljs-selector-tag,.hljs-selector-pseudo,.hljs-bullet,.hljs-addition{color:var(--hg)}
+.hljs-deletion{color:var(--hk)}.hljs-emphasis{font-style:italic}.hljs-strong{font-weight:600}
 .showall,.ctoggle,#copy,#closeManual,.stepbtns button{font:inherit;font-size:12.5px;color:var(--accent);background:none;border:1px solid var(--line);border-radius:6px;padding:2px 9px;cursor:pointer}
 .showall{margin:6px 10px}
 .shot{margin:12px 0}

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parse, render, codeBlock, tagOf, compileFeedback, assetPath, insideAssets, readChapters, minutes, unredacted, CELL_TYPES } from './render.mjs';
+import { parse, render, codeBlock, tagOf, langOf, compileFeedback, assetPath, insideAssets, readChapters, minutes, unredacted, CELL_TYPES } from './render.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(HERE, 'fixtures/sample');
@@ -96,8 +96,8 @@ test('Not yet shown and changed: are rendered visibly, with their own labels', (
   assert.match(html, /1\.3<\/a> Reparse keeps the invoice&#39;s manual note<span class="tag">found by the checker<\/span>|1\.3<\/a> Reparse keeps the invoice's manual note<span class="tag">found by the checker<\/span>/);
 });
 
-test('code is highlighted by Shiki for ts, py, sh, json, http, diff; output stays plain', () => {
-  const colored = (h) => /style="--shiki-light:#[0-9A-Fa-f]{6};--shiki-dark:#[0-9A-Fa-f]{6}"/.test(h);
+test('code is highlighted by highlight.js for ts, py, sh, json, http, diff; output stays plain', () => {
+  const colored = (h) => /<span class="hljs-[a-z_]+/.test(h);
   const samples = { ts: 'const x: number = 1;', py: 'def f(x):\n    return x', sh: 'echo "$HOME" | grep x', json: '{ "a": 1 }', http: 'GET /a HTTP/1.1\nHost: x', diff: '@@ -1 +1 @@\n-old\n+new' };
   for (const [lang, src] of Object.entries(samples)) {
     const h = codeBlock(src, { lang });
@@ -106,18 +106,36 @@ test('code is highlighted by Shiki for ts, py, sh, json, http, diff; output stay
   }
   assert.ok(!colored(codeBlock('plain output', { lang: 'text' })), 'text stays plain');
   assert.ok(!colored(codeBlock('x = 1', { lang: 'nosuchlang' })), 'unknown tags stay plain');
+  const known = ['typescript', 'ts', 'tsx', 'javascript', 'js', 'python', 'py', 'go', 'rust', 'java', 'kotlin', 'ruby', 'php', 'bash', 'sh', 'shell', 'sql', 'json', 'yaml', 'toml', 'ini', 'css', 'html', 'xml', 'http', 'diff', 'dockerfile', 'docker', 'markdown'];
+  assert.deepEqual(known.filter((l) => !langOf(l)), [], 'every vendored language resolves');
   assert.match(codeBlock('-old\n+new\n same', { lang: 'diff' }), /<span class="line del">.*<span class="line add">.*<span class="line">/s);
+  // A span that crosses a line break is closed and reopened, so each line stands alone.
+  const multi = codeBlock('/* a\nb */ x', { lang: 'ts' });
+  assert.match(multi, /<span class="line"><span class="hljs-comment">\/\* a<\/span><\/span><span class="line"><span class="hljs-comment">b \*\/<\/span> x<\/span>/);
   assert.deepEqual([tagOf('scripts/seed_invoices.py:3-9'), tagOf('Dockerfile'), tagOf('notes.txt:1'), tagOf('a.ts')], ['py', 'docker', '', 'ts']);
   const { html } = renderFixture();
-  assert.match(html, /<pre class="shiki code numbered" data-lang="py"><code style="counter-reset:ln 2"><span class="line"><span style="--shiki-light:#D73A49/);
-  assert.match(html, /<pre class="shiki code" data-lang="sh">/);
-  assert.match(html, /<pre class="shiki code" data-lang="json">/);
-  assert.match(html, /<pre class="shiki code" data-lang="http">/);
-  assert.match(html, /<pre class="shiki code out" data-lang="diff">/);
-  assert.match(html, /<pre class="shiki code" data-lang="ts">|<pre class="shiki code numbered" data-lang="ts">/);
+  assert.match(html, /<pre class="hl code numbered" data-lang="py"><code style="counter-reset:ln 2"><span class="line"><span class="hljs-keyword">/);
+  assert.match(html, /<pre class="hl code" data-lang="sh">/);
+  assert.match(html, /<pre class="hl code" data-lang="json">/);
+  assert.match(html, /<pre class="hl code" data-lang="http">/);
+  assert.match(html, /<pre class="hl code out" data-lang="diff">/);
+  assert.match(html, /<pre class="hl code" data-lang="ts">|<pre class="hl code numbered" data-lang="ts">/);
   assert.match(html, /<span class="line add">/);
-  assert.match(html, /\.shiki span\{color:var\(--shiki-light\)\}/);
-  assert.match(html, /prefers-color-scheme:dark\)\{\.shiki span\{color:var\(--shiki-dark\)\}/);
+  assert.match(html, /\.hljs-keyword[^{]*\{color:var\(--hk\)\}/);
+  assert.match(html, /prefers-color-scheme:dark\)\{:root\{--hk:/);
+  assert.ok(!/<script[^>]*src=|hljs\.|highlightAll/.test(html), 'highlighting needs no script in the page');
+});
+
+test('the skill needs no install and stays small', () => {
+  const skill = path.join(HERE, '..');
+  const files = [];
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
+  walk(skill);
+  assert.ok(!files.some((f) => /(^|\/)(node_modules|package(-lock)?\.json)(\/|$)/.test(path.relative(skill, f))), 'no package.json, lock or node_modules');
+  const total = files.reduce((n, f) => n + fs.statSync(f).size, 0);
+  assert.ok(total < 1024 * 1024, `skill folder is ${total} bytes, over 1 MB`);
+  const vendor = files.filter((f) => f.includes(`${path.sep}vendor${path.sep}`)).reduce((n, f) => n + fs.statSync(f).size, 0);
+  assert.ok(vendor < 500 * 1024, `vendor/ is ${vendor} bytes, over 500 KB`);
 });
 
 test('code never gains or loses a line; long output collapses; huge lines render', () => {

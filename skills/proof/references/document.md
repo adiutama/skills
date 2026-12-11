@@ -162,7 +162,7 @@ A cell opens with `::: <type> <argument>` on its own line and closes with a line
 | `video` | `assets/<file>.mp4` | one caption line: length and what it shows |
 | `diagram` | none | a `mermaid` or `svg` fence |
 
-Fenced code anywhere is highlighted with Shiki at render time (ts, tsx, js, py, go, rust, java, kotlin, rb, php, sh, fish, sql, json, yaml, toml, css, html, xml, http, diff, dockerfile, mermaid, and more); `text` and unknown tags stay plain.
+Fenced code anywhere is highlighted at render time, with no script in the page, for these tags and their usual aliases: ts, tsx, js, py, go, rust, java, kotlin, rb, php, sh, bash, shell, sql, json, yaml, toml, ini, css, html, xml, http, diff, dockerfile, markdown. `text` and any other tag (fish, mermaid, …) stay plain.
 
 ## Assets
 
