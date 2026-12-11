@@ -56,7 +56,7 @@ At `medium` and `full`: the change in one sitting, before the chapters. It links
 | Where it shows | A screenshot per screen the change touches, one caption line each. |
 | The rules | One short paragraph per rule the change makes, each linked to the item that proves it. |
 | Not in this change | What was left out, plainly, each linked to its item or gap. |
-| Proof it runs | The test command on the stamped tree with its counts, the new tests by name, who checked. Counts and names, no verdicts. |
+| Proof it runs | The test command on the stamped tree with its counts, the new tests by name. Counts and names, no verdicts. |
 
 Each step has: **Did** (what was done, in the user's terms), **State** (the rows or output after it, a small table, changed cells bold), **Rule** (the rule that fired, linked to its item), **Screen** (a screenshot, or one line saying why there is none). A step that couldn't be done live stays in its place with **Not yet shown**, so the walk is never silently shorter.
 
@@ -113,6 +113,6 @@ Tests: 14 passed, 14 total
 ```
 ````
 
-**Fails without the change**, for a code claim: run the pinning test on the base (a temporary `git worktree add --detach <tmp> <base>` with only the changed test files copied in, then `git worktree remove --force <tmp>`) and on the stamped tree, both in one block. It counts only when the base run fails at the assertion, not at import or setup.
+**Fails without the change**, only for a claim that fixes a bug (a regression): run the pinning test on the base (a temporary `git worktree add --detach <tmp> <base>` with only the changed test files copied in, then `git worktree remove --force <tmp>`) and on the stamped tree, both in one block. It counts only when the base run fails at the assertion, not at import or setup.
 
 **Diagram**: a `mermaid` block when the flow is easier seen than read.

@@ -4,7 +4,7 @@ description: Prove finished work to the user in one private Markdown document re
 argument-hint: '[make] [<what to prove>] [--level min|medium|full] | record | analyse | update'
 metadata:
   version: "1.0.0"
-  related: "throwaway-services, workflow"
+  related: ""
 ---
 
 Guide the user through the work so they can see and understand it: show it like an author proud of it, back every claim with real evidence, and say plainly what isn't done. Nothing is hidden; limits and gaps are stated up front as information.
@@ -56,4 +56,4 @@ Follow [analyse.md](references/analyse.md): every recorded point and every Not y
 
 ## Update
 
-After the work changed: copy `proof.md` to `proof-<old commit>.md`, restamp, redo the captures and items the change touched (a fresh throwaway run if needed), re-check them (Make step 6), and fill **Since your feedback**: each point → what changed → link to the item. At `full`, re-record the video. Reply as in Make step 8.
+After the work changed: copy the whole `<P>` folder to `<storage>/<slug>@<old commit>/` so the old proof keeps its own screenshots and video, then restamp, redo the captures and items the change touched (a fresh throwaway run if needed), re-check them (Make step 6), and fill **Since your feedback**: each point → what changed → link to the item. At `full`, re-record the video. Reply as in Make step 8.

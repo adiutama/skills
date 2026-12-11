@@ -12,6 +12,7 @@ const [scenesFile, outFile] = process.argv.slice(2);
 const spec = JSON.parse(fs.readFileSync(scenesFile, 'utf8'));
 const [W, H] = spec.size || [1280, 720];
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-video-'));
+process.on('exit', () => fs.rmSync(work, { recursive: true, force: true })); // also on a failed step
 const has = (cmd, args = ['-h']) => spawnSync(cmd, args, { stdio: 'ignore' }).error === undefined;
 const run = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: 'utf8' }); if (r.status !== 0) throw new Error(`${cmd} failed: ${r.stderr}`); return r.stdout; };
 const seconds = (f) => Number(run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f]));
@@ -96,4 +97,3 @@ const frames = scenes.map((s, i) => {
   return f;
 });
 console.log(JSON.stringify({ video: outFile, seconds: seconds(outFile), voice: tts || 'none', captions: burn ? 'burned' : 'track', starts: scenes.map((s) => ({ step: s.step, at: `${Math.floor(s.start / 60)}:${String(Math.floor(s.start % 60)).padStart(2, '0')}` })), frames }, null, 2));
-fs.rmSync(work, { recursive: true, force: true });
