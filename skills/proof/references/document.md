@@ -13,8 +13,6 @@ Plain Markdown, read beside the chat. Every proof has the same shape: **Problem 
 After entering the tax rate on a contract whose vendor is already verified, the amber
 "Corporate no. unknown" card came back.
 
-![Before: the amber card above the verified vendor](assets/before-tax-rate.jpg)
-
 ## Context
 **You asked:**
 - **A1** "the alert no longer shows once the vendor is verified" (your brief, 11 Dec)
@@ -70,7 +68,7 @@ Write it **last**, once the evidence exists, so it states what was shown, not wh
 
 The chapters that back up the Solution. The **Evidence** index links each one with its reading time; every chapter starts with `[↑ Evidence](#evidence)` and ends with that link and the next chapter. Links use the heading's GitHub-style anchor: lowercase, punctuation dropped, spaces → `-`.
 
-- **One record, step by step** (`medium` and `full`; the first chapter): one line on which record and why (the one that passes through the most of the change), then 3–7 steps of the main flow. Each step: **Did** (what was done, in the user's terms), **State** (the rows or output after it, a small table, changed cells bold), **Screen** (an annotated screenshot, or one line saying why there is none). A step that couldn't be done live stays in its place with **Not yet shown**. No UI or data → follow one input through the code instead, each step a call and its output.
+- **One record, step by step** (`medium` and `full`; the first chapter): one line on which record and why (the one that passes through the most of the change), and how its starting state was reached (the seed, a factory, or raw SQL, with the command), then 3–7 steps of the main flow. Each step: **Did** (what was done, in the user's terms), **State** (the rows or output after it, a small table, changed cells bold), **Screen** (an annotated screenshot, or one line saying why there is none). A step that couldn't be done live stays in its place with **Not yet shown**. No UI or data → follow one input through the code instead, each step a call and its output.
 - **Chapters by area**, cut by screen or area the user knows (a page, a flow, an endpoint), not by commit or file. About 5 items each, a 10–15 minute read. Each stands alone. Never summarise items away to shorten a chapter; split it.
 - **Tests**, the last chapter: the test command on the stamped tree with its counts, the new tests by name, and Fails without the change. Counts and names, no verdicts.
 
@@ -93,7 +91,7 @@ Feedback and `analysis.md` use the ids (`A1`, `2.3`, `Step 2`), so never renumbe
 *The list after reparse: INV-42 reads 120.* Open /invoices, press Reparse on INV-42.
 ```
 
-**Comparison**: before and after in one table, same viewport, same numbers on the same elements, then a key. Use it for every changed screen and for any state worth comparing (rows, output): the eye should find the difference without reading the prose.
+**Comparison**: before and after in one table, same viewport, same numbers on the same elements, then a key. When "before" is the user's own screenshot (SKILL.md Make step 4), it can't share the viewport or the in-page marks: label it "your screenshot, redacted" and by state, and let the key point at what to see in it. Use it for every changed screen and for any state worth comparing (rows, output): the eye should find the difference without reading the prose.
 
 ```markdown
 | Before `e3ed7834` | After `a07764e0` |

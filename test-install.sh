@@ -207,9 +207,9 @@ check "22 the re-run writes the new block and backs up the whole old file" 'grep
 setup; mkdir -p "$T/dot"; mv "$HOME/.bb/AGENTS.md" "$T/dot/AGENTS.md"; chmod 640 "$T/dot/AGENTS.md"; ln -s ../../dot/AGENTS.md "$HOME/.bb/AGENTS.md"; I alpha
 check "22 a linked global file keeps its link and its mode; the text lands in its target" '[ -L "$HOME/.bb/AGENTS.md" ] && grep -q "skill:alpha" "$T/dot/AGENTS.md" && [ "$(ls -l "$T/dot/AGENTS.md" | cut -c1-10)" = "-rw-r-----" ]'
 
-# 23 every real skill's frontmatter parses: an unquoted top-level value with ": " or " #" is invalid YAML, and bb then drops the skill silently.
+# 23 no real skill has an unquoted top-level frontmatter value holding ": " or " #": that is invalid YAML, and bb then drops the skill silently. Not a full YAML parse.
 bad=$(for f in "$here"/skills/*/SKILL.md; do awk -v f="$f" 'NR==1{next} /^---$/{exit} /^[a-z-]+: [^"'"'"'\[{|>]/{v=$0; sub(/^[a-z-]+: /,"",v); if (v ~ /: / || v ~ / #/) print f}' "$f"; done)
-check "23 skill frontmatter values that need quotes are quoted${bad:+: $bad}" '[ -z "$bad" ]'
+check "23 no unquoted frontmatter value holds \": \" or \" #\"${bad:+: $bad}" '[ -z "$bad" ]'
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" = 0 ]
