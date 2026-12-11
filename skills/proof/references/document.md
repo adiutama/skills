@@ -51,9 +51,9 @@ At `medium` and `full`: the change in one sitting, before the chapters. It links
 
 | Section | Holds |
 |---|---|
-| The idea | The core change on a tiny example: **Before** and **After**, each a small table (2–5 rows) with one line under it. Bold what differs in After. |
+| The idea | The core change on a tiny example: **Before** and **After**, each a small table (2–5 rows) with one line under it. Bold what differs in After. When the change is in logic (a rule, a path, a state), add the illustration under them: a before/after diagram of the path the record takes, the changed step marked. |
 | One record, step by step | One line on which record and why (the one that passes through the most rules), then 3–7 steps of the main flow. No UI or data → follow one input through the code instead, each step a call and its output. |
-| Where it shows | A screenshot per screen the change touches, one caption line each. |
+| Where it shows | A comparison per screen the change touches: before and after side by side, annotated with the same numbers, and the key under it. A new screen with no before gets one annotated shot. |
 | The rules | One short paragraph per rule the change makes, each linked to the item that proves it. |
 | Not in this change | What was left out, plainly, each linked to its item or gap. |
 | Proof it runs | The test command on the stamped tree with its counts, the new tests by name. Counts and names, no verdicts. |
@@ -78,11 +78,21 @@ Name each item in the user's words: the thing they asked for, not the function y
 
 ## Evidence formats
 
-**Screenshot**: the real screen, settled (no spinner), JPEG at the tested viewport, a caption saying what to notice. Under it, the manual steps to reach it.
+**Screenshot**: the real screen, settled (no spinner), JPEG at the tested viewport, annotated with numbered marks on what to notice ([scripts/annotate.js](../scripts/annotate.js): red `change` for what the change touches, blue `same` for what stayed, as a reference point). A mark's note names what is there ("tax rate, now 10%"), never a verdict. The caption explains each number. Under it, the manual steps to reach it.
 
 ```markdown
 ![The list after reparse: INV-42 reads 120](assets/invoice-list.jpg)
 *The list after reparse: INV-42 reads 120.* Open /invoices, press Reparse on INV-42.
+```
+
+**Comparison**: before and after in one table, same viewport, same numbers on the same elements, then a key. Use it for every changed screen and for any state worth comparing (rows, output): the eye should find the difference without reading the prose.
+
+```markdown
+| Before `e3ed7834` | After `a07764e0` |
+|---|---|
+| ![Before: amber card](assets/before-tax-rate.jpg) | ![After: grey note](assets/after-tax-rate.jpg) |
+
+**1** vendor row: verified on both. **2** the card after entering the tax rate: amber "Corporate no. unknown" before, grey "Matched by name" after.
 ```
 
 **Video**: for behaviour a still can't show (a transition, a sequence). Link it with its length and the scene list with timestamps.
@@ -115,4 +125,15 @@ Tests: 14 passed, 14 total
 
 **Fails without the change**, only for a claim that fixes a bug (a regression): run the pinning test on the base (a temporary `git worktree add --detach <tmp> <base>` with only the changed test files copied in, then `git worktree remove --force <tmp>`) and on the stamped tree, both in one block. It counts only when the base run fails at the assertion, not at import or setup.
 
-**Diagram**: a `mermaid` block when the flow is easier seen than read.
+**Illustration**: a `mermaid` diagram wherever a picture says it faster than prose: the path a record takes, who calls whom, the states it moves through. For a logic change, draw the path once with the changed step marked, so before and after read from one picture:
+
+```mermaid
+flowchart LR
+  E[person edits tax rate] --> S{stored judgement?}
+  S -- "blocking" --> B[stays blocking]
+  S -- "not blocking" --> V{vendor NTA-verified?}
+  V -- yes --> K[keeps grey note]:::changed
+  V -- no --> B
+  classDef changed stroke:#e11d48,stroke-width:3px
+```
+*Red: new in this change. Before, every edit went straight to "blocking".*
