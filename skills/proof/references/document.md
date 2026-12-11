@@ -51,7 +51,7 @@ At `medium` and `full`: the change in one sitting, before the chapters. It links
 
 | Section | Holds |
 |---|---|
-| The idea | The core change on a tiny example: **Before** and **After**, each a small table (2–5 rows) with one line under it. Bold what differs in After. When the change is in logic (a rule, a path, a state), add the illustration under them: a before/after diagram of the path the record takes, the changed step marked. |
+| The idea | The core change on a tiny example: **Before** and **After**, each a small table (2–5 rows) with one line under it. Bold what differs in After. When the change is in logic (a rule, a path, a state) and a picture makes the difference clearer than the tables, add the illustration under them: a before/after diagram of the path the record takes, the changed step marked. |
 | One record, step by step | One line on which record and why (the one that passes through the most rules), then 3–7 steps of the main flow. No UI or data → follow one input through the code instead, each step a call and its output. |
 | Where it shows | A comparison per screen the change touches: before and after side by side, annotated with the same numbers, and the key under it. A new screen with no before gets one annotated shot. |
 | The rules | One short paragraph per rule the change makes, each linked to the item that proves it. |
