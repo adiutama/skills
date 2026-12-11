@@ -1,20 +1,36 @@
 #!/usr/bin/env node
 // Render a proof source (proof.md) into one offline proof.html: markdown-it for prose, Shiki for code, at build time.
-// Setup once: npm install (in this folder). Usage: node render.mjs <dir>/proof.md [--out <file>] [--level min|medium|full]
+// Setup once per machine: node render.mjs --setup (libraries go to ~/.agents/proof/deps, outside the skill). Usage: node render.mjs <dir>/proof.md [--out <file>] [--level min|medium|full]
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+// Libraries live outside the skill folder (a skill folder full of node_modules is not discovered):
+// <deps> = $PROOF_DEPS or ~/.agents/proof/deps, filled by `node render.mjs --setup`.
+const DEPS = process.env.PROOF_DEPS || path.join(os.homedir(), '.agents', 'proof', 'deps');
+function setup() {
+  fs.mkdirSync(DEPS, { recursive: true });
+  for (const f of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(HERE, f), path.join(DEPS, f));
+  fs.writeFileSync(path.join(DEPS, 'load.mjs'), "export { default as MarkdownIt } from 'markdown-it';\nexport { createHighlighter } from 'shiki';\n");
+  const r = spawnSync('npm', ['ci', '--silent', '--no-audit', '--no-fund'], { cwd: DEPS, stdio: 'inherit' });
+  if (r.status !== 0) { console.error(`render: npm ci failed in ${DEPS}`); process.exit(1); }
+  console.log(`render: libraries installed in ${DEPS}`);
+}
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes('--setup')) { setup(); process.exit(0); }
 let MarkdownIt, createHighlighter;
 try {
-  ({ default: MarkdownIt } = await import('markdown-it'));
-  ({ createHighlighter } = await import('shiki'));
+  ({ MarkdownIt, createHighlighter } = await import(pathToFileURL(path.join(DEPS, 'load.mjs')).href));
 } catch {
-  console.error(`render: dependencies missing; run once: (cd ${HERE} && npm install)`);
-  process.exit(1);
+  try {
+    ({ default: MarkdownIt } = await import('markdown-it'));
+    ({ createHighlighter } = await import('shiki'));
+  } catch {
+    console.error(`render: libraries missing; run once: node ${path.join(HERE, 'render.mjs')} --setup`);
+    process.exit(1);
+  }
 }
 
 export const CELL_TYPES = ['code', 'run', 'request', 'screenshot', 'video', 'diagram', 'state'];
