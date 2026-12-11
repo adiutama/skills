@@ -1,6 +1,6 @@
 # Analyse
 
-Input: every point in `<P>/feedback.md`, plus each Not yet shown and `changed:` in the proof. Output: `<P>/analysis.md`, using the proof's chapter and item ids.
+Input: every point in `<P>/feedback.md`, plus each Not yet shown and Changed in the proof. Output: `<P>/analysis.md`, using the proof's chapter and item ids.
 
 ## 1. Class each point
 
@@ -24,7 +24,7 @@ If a point conflicts with another agreement, with the evidence, or with the user
 
 ## 4. Write analysis.md
 
-```markdown
+````markdown
 # Analysis — <proof title> @ <commit>
 
 ## Decisions for you
@@ -34,15 +34,17 @@ If a point conflicts with another agreement, with the evidence, or with the user
 ### #1 · 1.2 · fact
 > "<the user's words>"
 <what you found> — evidence:
-::: run …
-:::
+```console
+$ <the command as run>
+<its output>
+```
 Proposed: <fix, or "none: it holds because …">
 
 ### #5 · Chapter 2 · taste
 > "…"
 Proposed: <change>. Constraint: <only if hard>.
-```
+````
 
-The cells use the proof's cell syntax so the same evidence can move into the proof on the next Update; screenshots go in `<P>/assets/` like the proof's.
+The evidence uses the formats of document.md so it can move into the proof on the next Update; screenshots go in `<P>/assets/` like the proof's.
 
 Reply with 2–3 lines: how many points per class, the decisions waiting for the user, and the link.
