@@ -40,7 +40,7 @@ Project Personal (`proj_personal`). Re-run one: `bb automation run <id> --projec
 
 | Job | Id | Schedule | Prompt must name |
 |---|---|---|---|
-| Nightly run | `auto_9ryg_5siyo8` | daily 03:00 Asia/Jakarta | the `dreaming` skill and "nightly run" |
-| Weekly deep sleep | `auto_ice5ecfcskc` | Sun 04:00 Asia/Jakarta | the `dreaming` skill and "weekly deep sleep" |
+| Nightly run | `auto_31awfiq19se` | daily 03:00 Asia/Jakarta | the `dreaming` skill and "nightly run" |
+| Weekly deep sleep | `auto_ag9solqr8a4` | Mon 04:00 Asia/Jakarta | the `dreaming` skill and "weekly deep sleep" |
 
 Both: provider `claude-code`, model `claude-opus-5-5`, reasoning `medium`.

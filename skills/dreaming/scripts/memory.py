@@ -62,6 +62,9 @@ import subprocess
 import sys
 
 CATALOG_LIMIT = 100
+SWEEP_WORDS = ("the a to and is in of for when not never user run check use test pr issue code ui thread "
+               "review worker data file name api db error fix merge ci message status workflow skill agent "
+               "kai bb git project page form list prod").split()
 
 
 def bb(args, project=None):
@@ -81,9 +84,22 @@ def bb(args, project=None):
 def catalog(scope, project=None):
     res = bb(["memory", "catalog", "--scope", scope, "--limit", str(CATALOG_LIMIT), "--json"], project)
     mems = res.get("memories", [])
-    if res.get("total", len(mems)) > len(mems):
+    total = res.get("total", len(mems))
+    if total > len(mems):
+        # catalog lists at most 100: find the rest through search (every word is matched),
+        # sweeping common words until the count matches the catalog's total.
+        seen = {m["id"]: m for m in mems}
+        for word in SWEEP_WORDS:
+            for m in bb(["memory", "search", word, "--scope", scope, "--limit", str(CATALOG_LIMIT), "--json"],
+                        project).get("memories", []):
+                if m.get("scope") == scope:
+                    seen.setdefault(m["id"], m)
+            if len(seen) >= total:
+                break
+        mems = list(seen.values())
+    if total > len(mems):
         raise RuntimeError(
-            f"{scope} {project or ''} has {res['total']} memories but only {len(mems)} can be listed; "
+            f"{scope} {project or ''} has {total} memories but only {len(mems)} could be listed; "
             "the store is too big to review whole, so nothing was dumped"
         )
     return mems
