@@ -411,7 +411,11 @@ def backlog(run):
         sys.exit(f"logs/{run}.json missing or invalid")
     keys = {backlog_key(i) for i in items}
     # A backlog item merged into an existing memory leaves the backlog under its own name.
-    keys |= {backlog_key(dict(i, name=i["mergedFrom"])) for i in items if i.get("mergedFrom")}
+    # Only once the update is applied: a failed merge keeps its source, which never expires.
+    for i in items:
+        merged = i.get("mergedFrom")
+        if merged and i.get("status") == "applied":
+            keys |= {backlog_key(dict(i, name=name)) for name in ([merged] if isinstance(merged, str) else merged)}
     kept = [b for b in (read_json(os.path.join(HOME, "backlog.json")) or []) if backlog_key(b) not in keys]
     added = []
     for i in items:

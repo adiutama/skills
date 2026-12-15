@@ -308,6 +308,20 @@ class Dream(unittest.TestCase):
         quiet(d.backlog, run)
         self.assertEqual(self.backlog(), [other])
 
+    def test_backlog_keeps_merge_source_until_update_applies(self):
+        d, run = self.d, "2026-12-15"
+        a = dict(name="rule-a", scope="global", projectId=None, why="deferred", since="2026-12-14", waited=0)
+        b = dict(name="rule-b", scope="global", projectId=None, why="deferred", since="2026-12-14", waited=0)
+        d.write_json(str(Path(self.tmp.name) / "backlog.json"), [a, b])
+        merge = dict(n=1, op=f"{run}:1:update:topic", action="update", id="mem_x", name="topic", scope="global",
+                     projectId=None, mergedFrom=["rule-a", "rule-b"])
+        self.log(run, [dict(merge, status="failed")])
+        quiet(d.backlog, run)
+        self.assertEqual([x["name"] for x in self.backlog()], ["rule-a", "rule-b", "topic"])
+        self.log(run, [dict(merge, status="applied")])
+        quiet(d.backlog, run)
+        self.assertEqual(self.backlog(), [])
+
     def test_reconcile_after_crash_between_op_assignment_and_check(self):  # W9
         d, run = self.d, "2026-11-11"
         m = d.mem()
