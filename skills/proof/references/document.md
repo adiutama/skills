@@ -7,7 +7,7 @@ Plain Markdown, read beside the chat. Every proof has the same shape: **Problem 
 ````markdown
 # The amber "Corporate no. unknown" no longer comes back after an edit
 
-`a07764e0` on `fix/verified-vendor-number` · base `main @ e3ed7834` · local, seeded throwaway run · checked by: <checker> · level: medium
+`a07764e0` on `fix/verified-vendor-number` · base `main @ e3ed7834` · local, seeded throwaway run · checked by: <checker> · depth: full
 
 ## Problem
 After entering the tax rate on a contract whose vendor is already verified, the amber
@@ -41,15 +41,15 @@ An edit now keeps the judgement the record was filed with, as long as the vendor
 Only on an update: "<the user's point>" → what changed → [1.2](#12-…)
 
 ## Evidence
-- [1. One record, step by step](#1-one-record-step-by-step) · 5 min
-- [2. Contract page](#2-contract-page): the alert cards after an edit · 8 min
-- [3. Tests](#3-tests) · 3 min
+- [0. One record, step by step](#0-one-record-step-by-step) · 5 min
+- [1. Contract page](#1-contract-page): the alert cards after an edit · 8 min
+- [2. Tests](#2-tests) · 3 min
 
-## 1. One record, step by step
+## 0. One record, step by step
 [↑ Evidence](#evidence)
 #### Step 1. <what was done>
 …
-[↑ Evidence](#evidence) · [Next: 2. Contract page →](#2-contract-page)
+[↑ Evidence](#evidence) · [Next: 1. Contract page →](#1-contract-page)
 ````
 
 ## The top: Problem → Context → Solution
@@ -59,18 +59,18 @@ Write it **last**, once the evidence exists, so it states what was shown, not wh
 | Section | Holds |
 |---|---|
 | Title | The problem solved, in the user's words, not the function you wrote. |
-| Header line | Commit (with `+dirty`), branch, base, where the evidence ran, who checked, level. |
+| Header line | Commit (with `+dirty`), branch, base, where the evidence ran, who checked, `depth: quick` or `depth: full`. |
 | Problem | What was wrong, as the user met it: 1–3 sentences, and the before screen only when the Solution has no comparison (it would show twice). A screenshot the user attached may be used only after the same redaction as your own captures (crop or blur secrets and real personal data); when it can't be, recreate the screen on the throwaway run or describe it in words. |
 | Context | What the user asked, each ask quoted and numbered `A1`, `A2`…, with where it was said; an ask you added yourself says "Added by me" and why. Then the decisions made along the way that shape the solution, and what is not in this change. |
-| Solution | What changed, in 1–3 plain sentences. Then **one** before/after comparison, the one that shows the problem solved, annotated, with its key; every other changed screen gets its comparison in the Evidence chapters, linked from the asks table. At `full`, the video goes right under this comparison. A diagram only when it makes the difference clearer than the screens (see Illustration). Then the asks table: one row per ask, what happens now, links to the evidence, or "not yet shown" and why; never ✅ or a verdict. Then **Not yet shown** (what couldn't be confirmed, a skipped live run first) and **Decision for you** (each with your recommended pick), when there are any. |
+| Solution | What changed, in 1–3 plain sentences. Then **one** before/after comparison, the one that shows the problem solved, annotated, with its key; every other changed screen gets its comparison in the Evidence chapters, linked from the asks table. At Quick with no cheap before (SKILL.md Make step 4), the after screen alone, and Not yet shown says the before is in the full proof. With video, the video goes right under this comparison. A diagram only when it makes the difference clearer than the screens (see Illustration). Then the asks table: one row per ask, what happens now, links to the evidence, or "not yet shown" and why; never ✅ or a verdict. Then **Not yet shown** (what couldn't be confirmed, a skipped live run first) and **Decision for you** (each with your recommended pick), when there are any. |
 
 ## Evidence
 
 The chapters that back up the Solution. The **Evidence** index links each one with its reading time; every chapter starts with `[↑ Evidence](#evidence)` and ends with that link and the next chapter. Links use the heading's GitHub-style anchor: lowercase, punctuation dropped, spaces → `-`.
 
-- **One record, step by step** (`medium` and `full`; the first chapter): one line on which record and why (the one that passes through the most of the change), and how its starting state was reached (the seed, a factory, or raw SQL, with the command), then 3–7 steps of the main flow. Each step: **Did** (what was done, in the user's terms), **State** (the rows or output after it, a small table, changed cells bold), **Screen** (an annotated screenshot, or one line saying why there is none). A step that couldn't be done live stays in its place with **Not yet shown**. No UI or data → follow one input through the code instead, each step a call and its output.
-- **Chapters by area**, cut by screen or area the user knows (a page, a flow, an endpoint), not by commit or file. About 5 items each, a 10–15 minute read. Each stands alone. Never summarise items away to shorten a chapter; split it.
-- **Tests**, the last chapter: the test command on the stamped tree with its counts, the new tests by name, and Fails without the change. Counts and names, no verdicts.
+- **One record, step by step** (Full only; chapter `0`, so adding it to a Quick proof renumbers nothing): one line on which record and why (the one that passes through the most of the change), and how its starting state was reached (the seed, a factory, or raw SQL, with the command), then 3–7 steps of the main flow. Each step: **Did** (what was done, in the user's terms), **State** (the rows or output after it, a small table, changed cells bold), **Screen** (an annotated screenshot, or one line saying why there is none). A step that couldn't be done live stays in its place with **Not yet shown**. No UI or data → follow one input through the code instead, each step a call and its output.
+- **Chapters by area**, numbered from `1`, cut by screen or area the user knows (a page, a flow, an endpoint), not by commit or file. About 5 items each, a 10–15 minute read. Each stands alone. Never summarise items away to shorten a chapter; split it.
+- **Tests**, the last chapter: the test command on the stamped tree with its counts, the new tests by name, and, at Full, Fails without the change, added as the chapter's last item. Counts and names, no verdicts.
 
 Each item `<chapter>.<k>` is named in the user's words, opens with one plain sentence before any code term, and has:
 
@@ -91,7 +91,7 @@ Feedback and `analysis.md` use the ids (`A1`, `2.3`, `Step 2`), so never renumbe
 *The list after reparse: INV-42 reads 120.* Open /invoices, press Reparse on INV-42.
 ```
 
-**Comparison**: before and after in one table, same viewport, same numbers on the same elements, then a key. When "before" is the user's own screenshot (SKILL.md Make step 4), it can't share the viewport or the in-page marks: label it "your screenshot, redacted" and by state, and let the key point at what to see in it. Use it for every changed screen and for any state worth comparing (rows, output): the eye should find the difference without reading the prose.
+**Comparison** (Full, and the top comparison at Quick when a cheap before exists): before and after in one table, same viewport, same numbers on the same elements, then a key. When "before" is the user's own screenshot (SKILL.md Make step 4), it can't share the viewport or the in-page marks: label it "your screenshot, redacted" and by state, and let the key point at what to see in it. At Full, use it for every changed screen and for any state worth comparing (rows, output); at Quick a changed screen is an annotated after screenshot: the eye should find the difference without reading the prose.
 
 ```markdown
 | Before `e3ed7834` | After `a07764e0` |
@@ -129,7 +129,7 @@ Tests: 14 passed, 14 total
 ```
 ````
 
-**Fails without the change**, only for a claim that fixes a bug (a regression): run the pinning test on the base (a temporary `git worktree add --detach <tmp> <base>` with only the changed test files copied in, then `git worktree remove --force <tmp>`) and on the stamped tree, both in one block. It counts only when the base run fails at the assertion, not at import or setup.
+**Fails without the change**, at Full, only for a claim that fixes a bug (a regression): run the pinning test on the base (a temporary `git worktree add --detach <tmp> <base>` with only the changed test files copied in, then `git worktree remove --force <tmp>`) and on the stamped tree, both in one block. It counts only when the base run fails at the assertion, not at import or setup.
 
 **Illustration**: a `mermaid` diagram wherever a picture says it faster than prose: the path a record takes, who calls whom, the states it moves through. For a logic change, draw the path once with the changed step marked, so before and after read from one picture:
 

@@ -1,6 +1,6 @@
 # Video
 
-At `full` the Solution holds a narrated video, right under its comparison. It follows the proof's own order: the problem, what was asked, each step of the record as it happens in the throwaway run, and what is not yet shown. Record it against the throwaway run before it is stopped, starting from the seed. Everything lives in `<P>/assets/`.
+In a full proof with video, the Solution holds a narrated video, right under its comparison. It follows the proof's own order: the problem, what was asked, each step of the record as it happens in the throwaway run, and what is not yet shown. Record it against the throwaway run before it is stopped, starting from the snapshot (SKILL.md Make step 3). Everything lives in `<P>/assets/`.
 
 1. **Scene script.** Write `<P>/assets/tour.scenes.json`: the start URL, the viewport, and the scenes in that order: one for the problem, one for the asks, one or more per step (the step's Did as actions, what changed as narration), one for what is not yet shown. Each scene is one narration line (what the viewer should notice, in the user's terms, ≤ 25 words) and the browser actions that show it. Narrate like the proof: what was built and why, what is not yet shown; no verdicts. A step marked Not yet shown is narrated as such, over its last screen. About 10–20 s per step unless the style file says otherwise; apply its voice, pace and language.
 2. **Voice.** One audio file per scene with **voice**; its length sets the scene's length. No voice available → `"voice": "none"`: silent scenes timed by word count, captions only, and the Solution says "no narration" under the video.
@@ -11,7 +11,7 @@ At `full` the Solution holds a narrated video, right under its comparison. It fo
 
 ## Update
 
-After the work changed, the video shows the old commit. In `tour.scenes.json`, rewrite the narration and actions of every scene whose step or section changed, add scenes for new steps and drop those for removed ones; leave the other scenes as they are. Then, against a fresh throwaway run, run steps 2–6 again: the script records the whole video in one take, and every timestamp comes from its new output. A level that turned `full` on this update has no scenes file yet: make the video from step 1.
+After the work changed, the video shows the old commit. In `tour.scenes.json`, rewrite the narration and actions of every scene whose step or section changed, add scenes for new steps and drop those for removed ones; leave the other scenes as they are. Then, against a fresh throwaway run, run steps 2–6 again: the script records the whole video in one take, and every timestamp comes from its new output. A proof that gets its video on this update has no scenes file yet: make the video from step 1.
 
 ## Recipe
 
