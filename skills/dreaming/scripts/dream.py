@@ -43,6 +43,7 @@ DEFAULTS = {
     "keepBatchesDays": 14,
     "addsPerRun": 10,              # bloat guard: adds beyond this in one run wait in the backlog
     "memoryLimit": 200,            # bloat guard: at or above this store size, new adds wait
+    "headroom": 20,                # deep sleep: end at or below memoryLimit - headroom, leaving room for adds
     "forgetAlert": 5,              # a run forgetting more than this is flagged in the report
     "unusedMinAgeDays": 28,        # deep sleep: a memory younger than this is never "unused"
     "unusedWeeks": 8,              # deep sleep: no thread updated in this many weeks mentions it
@@ -263,7 +264,8 @@ def status(run, manifest):
             "logWritten": log is not None, "committed": manifest.get("committed", False),
             "config": cfg,
             "guard": {"memoryCount": state.get("memoryCount"), "addsDone": counts.get("add", 0),
-                      "addsPerRun": cfg["addsPerRun"], "memoryLimit": cfg["memoryLimit"]},
+                      "addsPerRun": cfg["addsPerRun"], "memoryLimit": cfg["memoryLimit"],
+                      "headroom": cfg["headroom"]},
             "writes": counts}
 
 
@@ -408,6 +410,8 @@ def backlog(run):
     if items is None:
         sys.exit(f"logs/{run}.json missing or invalid")
     keys = {backlog_key(i) for i in items}
+    # A backlog item merged into an existing memory leaves the backlog under its own name.
+    keys |= {backlog_key(dict(i, name=i["mergedFrom"])) for i in items if i.get("mergedFrom")}
     kept = [b for b in (read_json(os.path.join(HOME, "backlog.json")) or []) if backlog_key(b) not in keys]
     added = []
     for i in items:

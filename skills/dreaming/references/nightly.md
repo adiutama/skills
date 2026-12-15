@@ -18,7 +18,7 @@ For each batch not yet `scanned`, fill [scan.md](scan.md) (`{BATCH}` = batch pat
 - `<data>/backlog.json` (missing = `[]`), every `<data>/logs/*-rejected.md`, and proposals still `proposed` in earlier `logs/*.json` (skip `*superseded*`).
 
 ## 4. Judge
-Merge candidates that describe the same thing across batches and with backlog items. For each decide **add**, **update** (existing id: merge in the new evidence, sharpen wording), **forget** (evidence shows it is now wrong), **backlog** (unsure: note what evidence would settle it), or **drop**. A backlog item without new evidence stays as it is (leave it out of the log). Write only what passes all of:
+Merge candidates that describe the same thing across batches and with backlog items. **Merge first**: before deciding an add, look in the dump for an existing memory on the same topic (the same feature, area or habit, not only a duplicate); if one fits, fold the new rule into it as an **update** (keep its name; append the new text to its details; tighten the summary to stay under 400 characters) and set `mergedFrom` to the candidate's name. Add only when nothing fits. For each decide **add**, **update** (existing id: merge in the new evidence, sharpen wording), **forget** (evidence shows it is now wrong), **backlog** (unsure: note what evidence would settle it), or **drop**. A backlog item without new evidence stays as it is (leave it out of the log). Write only what passes all of:
 - Durable: still true next month; not task status or a one-off.
 - Actionable: changes what a future agent does.
 - Evidenced: a preference needs `explicit` strength or evidence from 2+ threads (a backlog item's threads count); a fact needs a confirmed outcome, not an assistant guess.
@@ -29,13 +29,14 @@ Merge candidates that describe the same thing across batches and with backlog it
 
 Pinned memories: suggest the change in the report, never write. Importance 40–60 normally, 70 for explicit user rules. Names: lowercase kebab-case, unique.
 
-**Bloat guard** (adds only): taking adds most important first, an add waits in the backlog (`deferred`) once adds this run reach `config.addsPerRun`, or the store count (dump count + adds − forgets this run) reaches `config.memoryLimit`. Exempt: an explicit "remember this", and a deferred backlog item that gained evidence from a thread it didn't have. Updates and forgets never wait.
+**Bloat guard** (adds only): taking adds most important first, an add waits in the backlog (`deferred`) once adds this run reach `config.addsPerRun`, or the store count (dump count + adds − forgets this run) reaches `config.memoryLimit`. Exempt: an explicit "remember this", and a deferred backlog item that gained evidence from a thread it didn't have. Updates and forgets never wait, so a held add that fits an existing memory is merged now instead of waiting. When adds this run stay under both limits, fill the room with `deferred` backlog items, most important first, still judged against the bar above (merge into an existing memory when one fits).
 
 ## 5. Write the log
 `<data>/logs/$RUN.json`, written last: its presence marks judging done, so it carries every outcome that must survive a crash. An array of items `{n, op, action, scope, projectId, id?, version?, name, summary, details, kind, tags, importance, reason, evidence, status}`, fields matching `memory.py write`, `op` = `$RUN:<n>:<action>:<name>`:
 - `status: "proposed"`: a write.
 - `status: "deferred"` (held by the bloat guard) or `"backlog"` (unsure; add `note`: what evidence would settle it): goes to the backlog, with `since` and `waited` carried from an existing backlog item (new: `since: $RUN`, `waited: 0`).
 - `status: "dropped"` for a backlog item this run settled without a write, with the reason.
+- A backlog item merged into an existing memory is that memory's `update` with `mergedFrom: <backlog name>` (same scope and projectId); `dream.py backlog` then removes the backlog entry.
 
 A backlog item is identified by scope + projectId + name; keep those fields as they are in `backlog.json`.
 

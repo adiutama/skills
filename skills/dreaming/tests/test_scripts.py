@@ -298,6 +298,16 @@ class Dream(unittest.TestCase):
         quiet(d.backlog, run)
         self.assertEqual(self.backlog(), [])
 
+    def test_backlog_drops_item_merged_into_existing_memory(self):
+        d, run = self.d, "2026-12-15"
+        held = dict(name="vendor-auto-add", scope="project", projectId="A", why="deferred", since="2026-12-14", waited=0)
+        other = dict(name="vendor-auto-add", scope="project", projectId="B", why="deferred", since="2026-12-14", waited=0)
+        d.write_json(str(Path(self.tmp.name) / "backlog.json"), [held, other])
+        self.log(run, [dict(n=1, op=f"{run}:1:update:vendor-identity", action="update", id="mem_x", name="vendor-identity",
+                            scope="project", projectId="A", mergedFrom="vendor-auto-add", status="applied")])
+        quiet(d.backlog, run)
+        self.assertEqual(self.backlog(), [other])
+
     def test_reconcile_after_crash_between_op_assignment_and_check(self):  # W9
         d, run = self.d, "2026-11-11"
         m = d.mem()
