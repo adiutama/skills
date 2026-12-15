@@ -1,0 +1,6 @@
+policy:
+  allow_implicit_invocation: true
+interface:
+  display_name: "Proof"
+  short_description: "Walk the user through finished work in one private Markdown document with real evidence"
+  default_prompt: "Use $proof to prove the work on this branch."
